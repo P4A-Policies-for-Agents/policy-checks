@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/P4A-Policies-for-Agents/policy-checks/schema/check-run-payload.schema.json",
+  "title": "P4A policy check run payload",
+  "description": "What a check run reports back to P4A. Fields that identify the run (run id, commit, tier, timestamps) are not in the payload: P4A already holds them on the policy_check_runs row, and the callback is authenticated against that run. action is also absent on purpose. P4A sets it from checks/catalogue.json, never from the runner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["engine_version", "results"],
+  "properties": {
+    "engine_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/result" }
+    }
+  },
+  "$defs": {
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check_id", "check_version", "status", "severity", "message"],
+      "properties": {
+        "check_id": {
+          "type": "string",
+          "pattern": "^tier[0-2]\\.[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "check_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "status": {
+          "enum": ["pass", "fail", "warn", "error", "skipped"]
+        },
+        "severity": {
+          "enum": ["blocker", "warning", "info"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "issue_url": {
+          "type": "string",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 500
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "locations": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path"],
+                "properties": {
+                  "path": { "type": "string", "minLength": 1, "maxLength": 300 },
+                  "line": { "type": "integer", "minimum": 1 }
+                }
+              }
+            },
+            "log_excerpt": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# Every path needs an owner. Review is required on main (see README).
+# TODO: replace @tommasobolis with the platform team slug once it exists
+# (for example @P4A-Policies-for-Agents/platform). Until then the sole
+# maintainer is the only owner, which is why required-review is set to 0
+# approvals on the sole-maintainer setup.
+
+*                       @tommasobolis
+/.github/               @tommasobolis
+/checks/                @tommasobolis
+/schema/                @tommasobolis

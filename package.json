@@ -1,0 +1,19 @@
+{
+  "name": "policy-checks",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Public check catalogue, result contract and workflow for P4A policy submission checks. Holds no submitter code and no secrets.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "validate": "node scripts/validate.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1"
+  }
+}

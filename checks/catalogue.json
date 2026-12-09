@@ -1,0 +1,14 @@
+{
+  "engine_version": "0.1.0",
+  "checks": [
+    {
+      "check_id": "tier1.build",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "send_back",
+      "title": "Policy builds",
+      "summary": "make build succeeds on the submitted commit, with no secrets available to the build."
+    }
+  ]
+}
