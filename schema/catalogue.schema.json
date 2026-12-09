@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/P4A-Policies-for-Agents/policy-checks/schema/catalogue.schema.json",
+  "title": "P4A policy check catalogue",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["engine_version", "checks"],
+  "properties": {
+    "engine_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check_id",
+          "tier",
+          "check_version",
+          "severity",
+          "default_action",
+          "title",
+          "summary"
+        ],
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "pattern": "^tier[0-2]\\.[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "tier": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "check_version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+$"
+          },
+          "severity": {
+            "enum": ["blocker", "warning", "info"]
+          },
+          "default_action": {
+            "enum": ["send_back", "warn"]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      }
+    }
+  }
+}

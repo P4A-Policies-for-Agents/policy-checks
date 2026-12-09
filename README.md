@@ -1,0 +1,45 @@
+# policy-checks
+
+Public check catalogue and result contract for P4A (Policies 4 Agents) policy
+submission checks. Epic P4A #1357.
+
+## What is in this repo
+
+- `checks/catalogue.json`: every check, its stable id, severity and default action.
+- `schema/`: JSON Schema for the catalogue and for the run payload a check run reports back.
+- `docs/contract.md`: what each status means and how P4A maps it.
+- `.github/workflows/check.yml`: the workflow P4A dispatches. Skeleton for now (#1361).
+- `scripts/`, `test/`: validate the catalogue and the contract. `npm run validate`, `npm test`.
+
+## What is not in this repo
+
+- **No submitter code.** Checks run against the commit the submitter pushed, in a
+  checkout made by the workflow. Nothing from a submission is committed here.
+- **No secrets.** The workflow reads no repository or organisation secrets. It asks for
+  read-only `contents` scope. P4A holds the GitHub App key and the Anypoint credentials;
+  they never reach this repo or its runners.
+- **No P4A logic.** P4A validates results, maps statuses and decides send-back. That lives
+  in the P4A web app.
+
+## Check ids
+
+Check ids are stable, dotted, and carry the tier: `tier<N>.<name>`.
+
+| Tier | Runs | Example |
+| --- | --- | --- |
+| 0 | In the P4A web request (metadata only) | not in this repo |
+| 1 | On GitHub-hosted runners in this repo, no secrets | `tier1.build` |
+| 2 | Flex local-mode simulation | not built yet |
+
+Phase 1 (MVP) enforces one check, `tier1.build`, as a blocker that sends the submission
+back. Every other check ships as `warn` and is promoted one at a time (Phase 2, #1386).
+
+## Working on this repo
+
+```sh
+npm install
+npm run validate   # catalogue against the schema and the promotion rules
+npm test           # contract tests
+```
+
+Changes to `checks/` or `schema/` change what P4A accepts. Review them as contract changes.

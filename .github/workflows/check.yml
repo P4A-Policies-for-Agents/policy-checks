@@ -1,0 +1,55 @@
+name: policy-checks
+
+# Entry point for automated policy submission checks (epic P4A #1357).
+#
+# This is the skeleton from #1361. It validates the request and runs no
+# checks yet. The tier1.build job and the P4A callback land with #1374 and
+# #1373. Until then, a run from this workflow reports nothing back to P4A.
+#
+# The workflow holds no secrets and asks for no token scopes beyond read.
+# Runs are triggered from the P4A GitHub App (#1373) or manually.
+
+on:
+  workflow_call:
+    inputs:
+      commit_sha:
+        description: Full 40-character commit SHA of the submitted policy
+        required: true
+        type: string
+      run_id:
+        description: P4A policy_check_runs id this run belongs to
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full 40-character commit SHA of the submitted policy
+        required: true
+        type: string
+      run_id:
+        description: P4A policy_check_runs id this run belongs to
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate inputs
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit_sha must be a full 40-character lowercase SHA"
+            exit 1
+          fi
+          if [[ ! "$RUN_ID" =~ ^[0-9a-f-]{36}$ ]]; then
+            echo "::error::run_id must be a UUID"
+            exit 1
+          fi
+          echo "::notice::Request is well formed. No checks are registered yet (see #1374)."
