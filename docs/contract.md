@@ -33,7 +33,7 @@ The `error` → `fail` mapping must never happen. The P4A-side validator has a t
 
 ## Run payload
 
-A runner posts this body back to P4A (the callback lands with #1373):
+A runner posts this body back to P4A (see "Dispatch and callback" below):
 
 ```json
 {
@@ -63,6 +63,54 @@ Rules:
 - `commit_sha`, `tier`, `started_at` and `finished_at` are **not** in the payload. P4A holds
   them on the `policy_check_runs` row, and the callback is authenticated against that run.
 - Up to 50 results per run. Message up to 500 characters. Log excerpt up to 4000.
+- `issue_url` is accepted but P4A drops it before storing the run. It is not kept as data.
+
+## Dispatch and callback (#1373)
+
+P4A starts a run with `workflow_dispatch` on `check.yml` at `main`, through the
+`p4a-policy-checks-dispatcher` GitHub App. The inputs are:
+
+| Input | Meaning |
+| --- | --- |
+| `commit_sha` | Full 40-character SHA of the submitted policy. |
+| `run_id` | The P4A `policy_check_runs` id. |
+| `callback_url` | `<allowlisted origin>/api/policy-checks/runs/<run_id>/results`. |
+
+The callback origin must be one of the entries in `CALLBACK_ORIGIN_ALLOWLIST` in
+`scripts/request.mjs`. The same list is mirrored in P4A's `lib/policy-checks/config.ts`, and a
+change must update both. The URL must be https, with no query, fragment, credentials or port.
+
+The workflow has three jobs, split on purpose:
+
+| Job | Permissions | Does |
+| --- | --- | --- |
+| `validate-request` | `contents: read` | Checks the inputs and the callback URL. |
+| `build` | `contents: read`, no id-token, no secrets | Runs the checks and uploads `results.json`. This is the job that will run submitter code (#1374), so it cannot mint a token. |
+| `report` | `contents: read`, `id-token: write` | Downloads the artifact and forwards it. It runs only trusted code from this repo and never executes anything from the artifact. |
+
+`report` runs even when `build` failed. A missing or unreadable result is sent as `error` for
+every check, which never blocks a submission.
+
+**Auth.** `report` asks GitHub for an OIDC token with audience `p4a:<run_id>` and sends it as
+`Authorization: Bearer`. P4A verifies the token against GitHub's JWKS. It checks the RS256
+signature, the issuer, the audience, the time claims, the repository and the `check.yml`
+workflow ref on `main`. Any failure returns the same 401.
+
+**Responses from P4A.** The results route is `POST /api/policy-checks/runs/{id}/results`.
+
+| Status | Meaning | Runner behaviour |
+| --- | --- | --- |
+| 200 | Stored. | Done. |
+| 401 | Token missing or not valid for this run. | Final. Not retried. |
+| 404 | Unknown run. | Final. |
+| 409 | The run already finished (first write wins). | Final. |
+| 413 | Body over 256 KiB. | Final. |
+| 422 | The payload failed validation. The run is stored as `error`. | Final. |
+| 5xx or network error | P4A error or no answer. | Retried, with backoff, for 3 attempts in total. |
+
+**Placeholder.** Until #1374 lands, `build` writes every catalogue check as `skipped`. P4A
+stores those results and never acts on them. Results are advisory: the P4A worker build stays
+authoritative for a submission.
 
 ## Open decision: per-result fields
 

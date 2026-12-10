@@ -2,12 +2,20 @@ name: policy-checks
 
 # Entry point for automated policy submission checks (epic P4A #1357).
 #
-# This is the skeleton from #1361. It validates the request and runs no
-# checks yet. The tier1.build job and the P4A callback land with #1374 and
-# #1373. Until then, a run from this workflow reports nothing back to P4A.
+# Dispatched by the P4A worker through the p4a-policy-checks-dispatcher GitHub
+# App (#1373), or run manually. Three jobs, split on purpose:
 #
-# The workflow holds no secrets and asks for no token scopes beyond read.
-# Runs are triggered from the P4A GitHub App (#1373) or manually.
+#   validate-request  checks the inputs and the callback URL allowlist.
+#   build             runs the checks. contents: read only, no id-token, no
+#                     secrets. This is the job that will run the submitter's
+#                     code (#1374), so it can never mint a token.
+#   report            the only job with id-token: write. It runs trusted code
+#                     from this repo only, forwards results.json to P4A with an
+#                     OIDC token whose audience is p4a:<run_id>, and never
+#                     executes anything from the artifact.
+#
+# Results are advisory. The P4A worker build stays authoritative.
+# Action references are pinned to a commit SHA (first-party actions only).
 
 on:
   workflow_call:
@@ -20,6 +28,10 @@ on:
         description: P4A policy_check_runs id this run belongs to
         required: true
         type: string
+      callback_url:
+        description: P4A results endpoint for this run (https, allowlisted origin)
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -28,6 +40,10 @@ on:
         type: string
       run_id:
         description: P4A policy_check_runs id this run belongs to
+        required: true
+        type: string
+      callback_url:
+        description: P4A results endpoint for this run (https, allowlisted origin)
         required: true
         type: string
 
@@ -39,17 +55,61 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Check out this repo (trusted code only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Validate inputs
         env:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           RUN_ID: ${{ inputs.run_id }}
-        run: |
-          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::commit_sha must be a full 40-character lowercase SHA"
-            exit 1
-          fi
-          if [[ ! "$RUN_ID" =~ ^[0-9a-f-]{36}$ ]]; then
-            echo "::error::run_id must be a UUID"
-            exit 1
-          fi
-          echo "::notice::Request is well formed. No checks are registered yet (see #1374)."
+          CALLBACK_URL: ${{ inputs.callback_url }}
+        run: node scripts/request.mjs
+
+  build:
+    needs: validate-request
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out this repo (trusted code only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run checks
+        run: node scripts/run-checks.mjs results.json
+      - name: Upload results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: results
+          path: results.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  report:
+    needs: [validate-request, build]
+    # Report even when the build job failed or timed out: a missing result is
+    # sent as an error, which never blocks a submission.
+    if: ${{ always() && needs.validate-request.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out this repo (trusted code only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download results
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: results
+          path: artifact
+      - name: Report to P4A
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+        run: node scripts/report.mjs artifact/results.json
