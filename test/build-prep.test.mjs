@@ -118,6 +118,15 @@ describe('Makefile rewrites', () => {
   })
 })
 
+describe('DUMMY_GROUP_ID', () => {
+  // The PDK plugin rejects the nil UUID ("Invalid group-id") and accepts any
+  // UUID with a version (1-5) and RFC 4122 variant (8-b). See #1413.
+  test('is a well-formed UUID with a version and variant, not the nil UUID', () => {
+    assert.match(DUMMY_GROUP_ID, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    assert.notEqual(DUMMY_GROUP_ID, '00000000-0000-0000-0000-000000000000')
+  })
+})
+
 describe('rewriteCargoGroupId', () => {
   test('replaces an existing group_id', () => {
     const out = rewriteCargoGroupId(CARGO_TOML, DUMMY_GROUP_ID)

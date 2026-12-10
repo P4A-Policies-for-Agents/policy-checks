@@ -126,6 +126,10 @@ P4A worker does, and runs `make build` with a dummy group id and no credentials.
 
 Scope: unified-model policies only. The check runs on `github.com` repositories only for now.
 
+The dummy group id is a well-formed UUID (`00000000-0000-4000-8000-000000000000`), not the nil UUID: the PDK plugin
+rejects the nil UUID, and `make build` runs `build-asset-files`, which checks the id's format (it does not look the
+organization up, so this works without credentials).
+
 The full log is written to the `build-log` artifact and kept for 7 days. The excerpt is the last
 200 lines, cut to the last 4000 characters.
 

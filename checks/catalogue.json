@@ -4,7 +4,7 @@
     {
       "check_id": "tier1.build",
       "tier": 1,
-      "check_version": "1.0.0",
+      "check_version": "1.0.1",
       "severity": "blocker",
       "default_action": "send_back",
       "title": "Policy builds",
