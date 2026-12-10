@@ -3,14 +3,20 @@ name: policy-checks
 # Entry point for automated policy submission checks (epic P4A #1357).
 #
 # Dispatched by the P4A worker through the p4a-policy-checks-dispatcher GitHub
-# App (#1373), or run manually. Three jobs, split on purpose:
+# App (#1373), or run manually. Four jobs, split on purpose:
 #
 #   validate-request  checks the inputs and the callback URL allowlist.
+#   tools             installs the pinned toolchain tools (cargo-anypoint, the
+#                     Anypoint CLI and the PDK plugin) and saves them to the
+#                     Actions cache on a miss (#1414). Trusted code only: no
+#                     checkout, no inputs, no id-token. It is the only job that
+#                     writes the cache.
 #   build             clones the submitted policy and runs the checks (#1374).
 #                     contents: read only, no id-token, no secrets, and the
-#                     checks run with an allowlisted environment only. This is
-#                     the job that runs the submitter's code, so it can never
-#                     mint a token.
+#                     checks run with an allowlisted environment only. It only
+#                     restores the tool cache and never saves one, so submitter
+#                     code cannot poison a later run. This is the job that runs
+#                     the submitter's code, so it can never mint a token.
 #   report            the only job with id-token: write. It runs trusted code
 #                     from this repo only, forwards results.json to P4A with an
 #                     OIDC token whose audience is p4a:<run_id>, and never
@@ -81,7 +87,9 @@ permissions:
   contents: read
 
 # Toolchain pins for the PDK build. Keep in step with the P4A worker image
-# (Dockerfile.worker): Rust and cargo-anypoint are the same versions.
+# (Dockerfile.worker): Rust and cargo-anypoint are the same versions. The tool
+# cache keys (tools and build jobs) embed these pins; bump the policy-checks-tools-vN
+# prefix in both jobs to force a cold install.
 env:
   RUST_TOOLCHAIN: 1.98.1
   CARGO_ANYPOINT_VERSION: 1.8.0
@@ -107,8 +115,61 @@ jobs:
           PROJECT_TYPE: ${{ inputs.project_type }}
         run: node scripts/request.mjs
 
-  build:
+  tools:
     needs: validate-request
+    if: ${{ needs.validate-request.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Restore cargo-anypoint from the cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-anypoint
+          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+      - name: Restore the Anypoint CLI and PDK plugin from the cache
+        id: anypoint-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.anypoint-tools
+            ~/.local/share/anypoint-cli-v4
+          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-anypoint-cli-${{ env.ANYPOINT_CLI_VERSION }}-pdk-${{ env.ANYPOINT_PDK_PLUGIN_VERSION }}
+      - name: Install the Rust toolchain for cargo-anypoint
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-wasip1
+          echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - name: Install cargo-anypoint
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
+      - name: Install the Anypoint CLI and PDK plugin
+        if: steps.anypoint-cache.outputs.cache-hit != 'true'
+        run: |
+          npm install -g --prefix "$HOME/.anypoint-tools" "anypoint-cli-v4@$ANYPOINT_CLI_VERSION"
+          "$HOME/.anypoint-tools/bin/anypoint-cli-v4" plugins:install "anypoint-pdk-plugin@$ANYPOINT_PDK_PLUGIN_VERSION" < /dev/null
+      - name: Save cargo-anypoint to the cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-anypoint
+          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+      - name: Save the Anypoint CLI and PDK plugin to the cache
+        if: steps.anypoint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.anypoint-tools
+            ~/.local/share/anypoint-cli-v4
+          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-anypoint-cli-${{ env.ANYPOINT_CLI_VERSION }}-pdk-${{ env.ANYPOINT_PDK_PLUGIN_VERSION }}
+
+  build:
+    needs: [validate-request, tools]
+    # Runs even when the tools job failed: a cache problem falls back to a plain
+    # install here, so it never blocks a check. Only the tools job saves to the cache.
+    if: ${{ always() && needs.validate-request.result == 'success' && needs.tools.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -118,16 +179,34 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore cargo-anypoint from the cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-anypoint
+          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+      - name: Restore the Anypoint CLI and PDK plugin from the cache
+        id: anypoint-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.anypoint-tools
+            ~/.local/share/anypoint-cli-v4
+          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-anypoint-cli-${{ env.ANYPOINT_CLI_VERSION }}-pdk-${{ env.ANYPOINT_PDK_PLUGIN_VERSION }}
       - name: Install the Rust toolchain for PDK builds
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-wasip1
           echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
-      - name: Install cargo-anypoint
+      - name: Install cargo-anypoint on a cache miss
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
-      - name: Install the Anypoint CLI and PDK plugin
+      - name: Install the Anypoint CLI and PDK plugin on a cache miss
+        if: steps.anypoint-cache.outputs.cache-hit != 'true'
         run: |
-          npm install -g "anypoint-cli-v4@$ANYPOINT_CLI_VERSION"
-          anypoint-cli-v4 plugins:install "anypoint-pdk-plugin@$ANYPOINT_PDK_PLUGIN_VERSION" < /dev/null
+          npm install -g --prefix "$HOME/.anypoint-tools" "anypoint-cli-v4@$ANYPOINT_CLI_VERSION"
+          "$HOME/.anypoint-tools/bin/anypoint-cli-v4" plugins:install "anypoint-pdk-plugin@$ANYPOINT_PDK_PLUGIN_VERSION" < /dev/null
+      - name: Put the Anypoint CLI on the PATH
+        run: echo "$HOME/.anypoint-tools/bin" >> "$GITHUB_PATH"
       - name: Install this repo's dependencies (trusted code only)
         run: npm ci --omit=dev --ignore-scripts
       - name: Run checks

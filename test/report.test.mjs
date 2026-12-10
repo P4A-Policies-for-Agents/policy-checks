@@ -238,4 +238,25 @@ describe('check.yml', () => {
   it('reports even after a failed build, but not after a bad request', () => {
     assert.match(job('report'), /always\(\) && needs\.validate-request\.result == 'success'/)
   })
+
+  it('only the trusted tools job writes the tool cache; build restores it and never saves', () => {
+    assert.match(job('tools'), /actions\/cache\/save@/)
+    assert.doesNotMatch(job('build'), /actions\/cache\/save/)
+    assert.doesNotMatch(job('build'), /actions\/cache@/)
+    assert.match(job('build'), /actions\/cache\/restore@/)
+    assert.doesNotMatch(job('report'), /actions\/cache/)
+  })
+
+  it('the tools job runs no repo code and reads no inputs', () => {
+    const tools = job('tools')
+    assert.doesNotMatch(tools, /actions\/checkout/)
+    assert.doesNotMatch(tools, /inputs\./)
+    assert.doesNotMatch(tools, /id-token/)
+    assert.doesNotMatch(tools, /secrets\./)
+  })
+
+  it('build waits for tools but still runs when the cache step fails', () => {
+    assert.match(job('build'), /needs: \[validate-request, tools\]/)
+    assert.match(job('build'), /needs\.tools\.result != 'cancelled'/)
+  })
 })
