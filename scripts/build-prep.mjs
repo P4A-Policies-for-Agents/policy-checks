@@ -11,8 +11,14 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-/** The group id every check build uses. No real Anypoint org is involved. */
-export const DUMMY_GROUP_ID = '00000000-0000-0000-0000-000000000000'
+/**
+ * The group id every check build uses. No real Anypoint org is involved.
+ * It must be a well-formed UUID with a version and variant: the PDK plugin
+ * (1.11) rejects the nil UUID with "Invalid group-id", and `make build` runs
+ * `build-asset-files`, which checks it (#1413). The check is on the format
+ * only, so this works offline.
+ */
+export const DUMMY_GROUP_ID = '00000000-0000-4000-8000-000000000000'
 
 /** A problem with the policy itself (as opposed to the check's infrastructure). */
 export class PolicyShapeError extends Error {}
