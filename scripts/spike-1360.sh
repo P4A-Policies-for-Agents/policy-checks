@@ -116,7 +116,7 @@ if [ "$MODEL" = split ]; then
   # E5: seed the fetch-policy cache from the locally built definition, then build with NO network.
   GAV=$(cargo anypoint get-policy-definition-gav)
   IFS=: read -r G_ORG G_ASSET G_VER <<< "$GAV"
-  SEED="$HOME/.anypoint_deps/$G_ORG/$G_ASSET/$G_VER/published"
+  SEED="$HOME/.exchange/exchange_modules/$G_ORG/$G_ASSET/$G_VER"
   mkdir -p "$SEED" && cp -R "$WORK/repo/$DEF_DIR/target/definition/." "$SEED/"
   echo "seeded $SEED:"; ls "$SEED"
   rm -rf target
