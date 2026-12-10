@@ -1,0 +1,77 @@
+name: spike-1360
+
+# Throwaway spike (P4A #1360): measure unified vs split builds on ubuntu-latest
+# with no secrets. Lives on the spike branch only; never merged to main.
+
+on:
+  push:
+    branches: [docs/1360-secretless-split-build-spike]
+    paths: [.github/workflows/spike-1360.yml, scripts/spike-1360.sh]
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: 1.98.1
+  CARGO_ANYPOINT_VERSION: 1.8.0
+  ANYPOINT_CLI_VERSION: 1.6.14
+  ANYPOINT_PDK_PLUGIN_VERSION: 1.11.1
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sample: unified-mcp-apps
+            model: unified
+            repo_url: https://github.com/P4A-Policies-for-Agents/mcp-apps-policy
+            commit_sha: 87c5333ee6b7bb3aa48529fd7dea11473e56f7f5
+          - sample: split-dir-mcp-tool-rate-limit
+            model: split
+            repo_url: https://github.com/P4A-Policies-for-Agents/mcp-tool-rate-limit-policy.git
+            commit_sha: 0727468c3fa4fb74150752ed4f4b57d5b975b1d5
+            impl_dir: implementation
+            def_dir: definition
+          - sample: split-flex-secret-credential-blocker
+            model: split
+            repo_url: https://github.com/P4A-Policies-for-Agents/secret-credential-blocker-policy.git
+            commit_sha: 8fd366cbf2f62e5d9ccb615b7b9c2c6366abba83
+            impl_dir: secret-credential-blocker-flex
+            def_dir: secret-credential-blocker-definition
+    steps:
+      - name: Check out the spike script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the spike
+        env:
+          SAMPLE: ${{ matrix.sample }}
+          MODEL: ${{ matrix.model }}
+          REPO_URL: ${{ matrix.repo_url }}
+          COMMIT_SHA: ${{ matrix.commit_sha }}
+          IMPL_DIR: ${{ matrix.impl_dir }}
+          DEF_DIR: ${{ matrix.def_dir }}
+        run: bash scripts/spike-1360.sh
+
+  docker-hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Anonymous Docker Hub rate-limit headroom
+        run: |
+          tok=$(curl -fsS 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull' | jq -r .token)
+          curl -fsSI -H "Authorization: Bearer $tok" https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest \
+            | grep -i '^ratelimit' | tee rl.txt
+          { echo '### Docker Hub anonymous rate limit'; echo '```'; cat rl.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Pull the Flex Gateway image three times
+        run: |
+          echo '### mulesoft/flex-gateway:1.10.0 pulls' >> "$GITHUB_STEP_SUMMARY"
+          for i in 1 2 3; do
+            docker rmi -f mulesoft/flex-gateway:1.10.0 >/dev/null 2>&1 || true
+            s=$(date +%s); docker pull mulesoft/flex-gateway:1.10.0 >/dev/null; rc=$?; e=$(date +%s)
+            echo "- pull $i: exit $rc, $((e - s))s" >> "$GITHUB_STEP_SUMMARY"
+          done
+          docker image inspect mulesoft/flex-gateway:1.10.0 --format '- size: {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
