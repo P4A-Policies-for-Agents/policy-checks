@@ -127,8 +127,10 @@ jobs:
         id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cargo/bin/cargo-anypoint
-          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          path: |
+            ~/.cargo/bin/cargo-anypoint
+            ~/.cargo/registry/src/*/cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          key: policy-checks-tools-v2-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
       - name: Restore the Anypoint CLI and PDK plugin from the cache
         id: anypoint-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -154,8 +156,10 @@ jobs:
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cargo/bin/cargo-anypoint
-          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          path: |
+            ~/.cargo/bin/cargo-anypoint
+            ~/.cargo/registry/src/*/cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          key: policy-checks-tools-v2-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
       - name: Save the Anypoint CLI and PDK plugin to the cache
         if: steps.anypoint-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -183,8 +187,10 @@ jobs:
         id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cargo/bin/cargo-anypoint
-          key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          path: |
+            ~/.cargo/bin/cargo-anypoint
+            ~/.cargo/registry/src/*/cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          key: policy-checks-tools-v2-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
       - name: Restore the Anypoint CLI and PDK plugin from the cache
         id: anypoint-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
