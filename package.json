@@ -15,5 +15,8 @@
   "devDependencies": {
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1"
+  },
+  "dependencies": {
+    "js-yaml": "^5.5.1"
   }
 }

@@ -56,14 +56,73 @@ export function validateRequest({ commit_sha, run_id, callback_url }) {
   return [...problems, ...validateCallback({ run_id, callback_url })]
 }
 
-// CLI for the workflow: reads COMMIT_SHA, RUN_ID, CALLBACK_URL from the
-// environment (never interpolated into the shell script).
+// Hosts a policy may be cloned from. The build check only builds GitHub
+// repositories for now (others report skipped); the allowlist is wider so a
+// later check can cover them without a contract change.
+export const REPO_HOST_ALLOWLIST = Object.freeze(['github.com', 'gitlab.com', 'bitbucket.org'])
+export const PROJECT_TYPES = Object.freeze(['', 'unified', 'split'])
+
+const SEGMENT_RE = /^[A-Za-z0-9._-]+$/
+
+/** A path segment safe to join onto a checkout: no separators, no traversal. */
+const safeSegment = (s) => SEGMENT_RE.test(s) && s !== '.' && s !== '..'
+
+/**
+ * Problems with the policy's repository coordinates (empty = acceptable).
+ * repo_url is https://<allowlisted host>/<owner>/<repo>, with no credentials,
+ * port, query or fragment. sub_path is '' or a relative path of safe segments.
+ */
+export function validateRepo({ repo_url, sub_path = '', project_type = '' }) {
+  const problems = []
+  if (typeof repo_url !== 'string' || repo_url.length === 0) {
+    problems.push('repo_url is required')
+  } else {
+    let url = null
+    try {
+      url = new URL(repo_url)
+    } catch {
+      problems.push('repo_url is not a valid URL')
+    }
+    if (url) {
+      const pathSegments = url.pathname.replace(/^\/|\/$/g, '').split('/')
+      if (url.protocol !== 'https:') problems.push('repo_url must be https')
+      if (!REPO_HOST_ALLOWLIST.includes(url.hostname)) problems.push('repo_url host is not allowed')
+      if (url.username || url.password || url.port) problems.push('repo_url must not carry credentials or a port')
+      if (url.search || url.hash || repo_url.includes('?') || repo_url.includes('#')) {
+        problems.push('repo_url must not carry a query or fragment')
+      }
+      if (pathSegments.length !== 2 || !pathSegments.every(safeSegment)) {
+        problems.push('repo_url path must be /<owner>/<repo>')
+      }
+    }
+  }
+  if (typeof sub_path !== 'string') {
+    problems.push('sub_path must be a string')
+  } else if (sub_path !== '') {
+    const segments = sub_path.split('/')
+    if (sub_path.length > 200 || sub_path.startsWith('/') || !segments.every(safeSegment)) {
+      problems.push('sub_path must be a relative path of plain segments')
+    }
+  }
+  if (!PROJECT_TYPES.includes(project_type)) problems.push("project_type must be '', 'unified' or 'split'")
+  return problems
+}
+
+// CLI for the workflow: reads the values from the environment (never
+// interpolated into the shell script).
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const problems = validateRequest({
-    commit_sha: process.env.COMMIT_SHA,
-    run_id: process.env.RUN_ID,
-    callback_url: process.env.CALLBACK_URL,
-  })
+  const problems = [
+    ...validateRequest({
+      commit_sha: process.env.COMMIT_SHA,
+      run_id: process.env.RUN_ID,
+      callback_url: process.env.CALLBACK_URL,
+    }),
+    ...validateRepo({
+      repo_url: process.env.REPO_URL,
+      sub_path: process.env.SUB_PATH ?? '',
+      project_type: process.env.PROJECT_TYPE ?? '',
+    }),
+  ]
   for (const p of problems) console.log(`::error::${p}`)
   process.exit(problems.length === 0 ? 0 : 1)
 }

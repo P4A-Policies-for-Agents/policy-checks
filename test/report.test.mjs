@@ -216,6 +216,25 @@ describe('check.yml', () => {
     assert.equal([...text.matchAll(/callback_url:/g)].length >= 2, true)
   })
 
+  it('takes the repository inputs on both triggers, with safe defaults', () => {
+    for (const key of ['repo_url', 'sub_path', 'project_type']) {
+      assert.equal([...text.matchAll(new RegExp(`\\n {6}${key}:\\n`, 'g'))].length, 2, key)
+    }
+    assert.equal([...text.matchAll(/\n {8}default: ''\n/g)].length, 4)
+  })
+
+  it('keeps the build log for 7 days and the results for 1', () => {
+    assert.match(job('build'), /name: build-log[\s\S]*?retention-days: 7/)
+    assert.match(job('build'), /name: results[\s\S]*?retention-days: 1/)
+    assert.doesNotMatch(job('build'), /secrets\./)
+  })
+
+  it('runs the build with the pinned toolchain and a bounded timeout', () => {
+    assert.match(text, /\n {2}RUST_TOOLCHAIN: 1\.98\.1\n/)
+    assert.match(text, /\n {2}CARGO_ANYPOINT_VERSION: 1\.8\.0\n/)
+    assert.match(job('build'), /timeout-minutes: 25/)
+  })
+
   it('reports even after a failed build, but not after a bad request', () => {
     assert.match(job('report'), /always\(\) && needs\.validate-request\.result == 'success'/)
   })
