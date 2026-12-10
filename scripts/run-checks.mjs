@@ -1,9 +1,13 @@
 // Produces results.json for one run.
 //
-// PLACEHOLDER (#1373): the build check lands with #1374. Until then every check
-// in the catalogue is reported as `skipped`, which P4A stores but never acts on.
+// tier1.build runs for real (scripts/build-check.mjs, #1374). Any other check
+// in the catalogue that has no implementation yet is reported as `skipped`,
+// which P4A stores but never acts on.
+//
 // This job holds no id-token permission and no secrets; the report job (the
-// only one that can mint an OIDC token) just forwards the file.
+// only one that can mint an OIDC token) just forwards the file. This script
+// always writes results.json and exits 0, so a crash in one check turns into an
+// `error` result rather than a missing file.
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -15,21 +19,66 @@ export function loadCatalogue() {
   return JSON.parse(readFileSync(join(root, 'checks/catalogue.json'), 'utf8'))
 }
 
-export function buildPlaceholderPayload(catalogue = loadCatalogue()) {
+const placeholder = (c) => ({
+  status: 'skipped',
+  message: `${c.check_id} is not implemented in this runner yet.`,
+})
+
+/**
+ * One payload covering every catalogue check. `outcomes` maps check_id to
+ * { status, message, details? }; checks without an outcome are skipped.
+ */
+export function buildPayload(outcomes = {}, catalogue = loadCatalogue()) {
   return {
     engine_version: catalogue.engine_version,
-    results: catalogue.checks.map((c) => ({
-      check_id: c.check_id,
-      check_version: c.check_version,
-      status: 'skipped',
-      severity: c.severity,
-      message: `${c.check_id} is not implemented in this runner yet.`,
-    })),
+    results: catalogue.checks.map((c) => {
+      const o = outcomes[c.check_id] ?? placeholder(c)
+      return {
+        check_id: c.check_id,
+        check_version: c.check_version,
+        status: o.status,
+        severity: c.severity,
+        message: o.message,
+        ...(o.details ? { details: o.details } : {}),
+      }
+    }),
   }
+}
+
+export const buildPlaceholderPayload = (catalogue = loadCatalogue()) => buildPayload({}, catalogue)
+
+/** Run every implemented check from the workflow's environment. */
+export async function runChecks(env = process.env) {
+  // Imported here so that loading this module (report.mjs does, in a job
+  // with no node_modules) never pulls in the build check's dependencies.
+  const { runBuildCheck } = await import('./build-check.mjs')
+  const build = await runBuildCheck(
+    {
+      commitSha: env.COMMIT_SHA,
+      repoUrl: env.REPO_URL,
+      subPath: env.SUB_PATH ?? '',
+      projectType: env.PROJECT_TYPE ?? '',
+    },
+    { logPath: env.BUILD_LOG_PATH ?? 'build-log/build.log', workRoot: env.RUNNER_TEMP },
+  )
+  return buildPayload({ 'tier1.build': build })
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const out = process.argv[2] ?? 'results.json'
-  writeFileSync(out, `${JSON.stringify(buildPlaceholderPayload(), null, 2)}\n`)
-  console.log(`wrote ${out}`)
+  let payload
+  try {
+    payload = await runChecks()
+  } catch (err) {
+    console.log(`::error::checks crashed: ${err?.message ?? err}`)
+    const catalogue = loadCatalogue()
+    payload = buildPayload(
+      Object.fromEntries(
+        catalogue.checks.map((c) => [c.check_id, { status: 'error', message: 'The check runner crashed.' }]),
+      ),
+      catalogue,
+    )
+  }
+  writeFileSync(out, `${JSON.stringify(payload, null, 2)}\n`)
+  for (const r of payload.results) console.log(`${r.check_id}: ${r.status} - ${r.message}`)
 }

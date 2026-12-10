@@ -75,6 +75,12 @@ P4A starts a run with `workflow_dispatch` on `check.yml` at `main`, through the
 | `commit_sha` | Full 40-character SHA of the submitted policy. |
 | `run_id` | The P4A `policy_check_runs` id. |
 | `callback_url` | `<allowlisted origin>/api/policy-checks/runs/<run_id>/results`. |
+| `repo_url` | `https://<host>/<owner>/<repo>`. Host is `github.com`, `gitlab.com` or `bitbucket.org`. No credentials, port, query or fragment. |
+| `sub_path` | Directory of the policy inside the repository, `''` for the root. Relative, plain segments only (no `..`, no absolute paths). |
+| `project_type` | `unified`, `split`, or `''` when P4A does not know. |
+
+`validate-request` checks all of these before any code runs (`validateRequest` and `validateRepo`
+in `scripts/request.mjs`). `sub_path` and `project_type` default to `''` on both triggers.
 
 The callback origin must be one of the entries in `CALLBACK_ORIGIN_ALLOWLIST` in
 `scripts/request.mjs`. The same list is mirrored in P4A's `lib/policy-checks/config.ts`, and a
@@ -85,7 +91,7 @@ The workflow has three jobs, split on purpose:
 | Job | Permissions | Does |
 | --- | --- | --- |
 | `validate-request` | `contents: read` | Checks the inputs and the callback URL. |
-| `build` | `contents: read`, no id-token, no secrets | Runs the checks and uploads `results.json`. This is the job that will run submitter code (#1374), so it cannot mint a token. |
+| `build` | `contents: read`, no id-token, no secrets | Installs the pinned toolchain, clones the policy at `commit_sha`, runs the checks, and uploads `results.json` and the build log. This is the job that runs submitter code, so it cannot mint a token. The checks see an allowlisted environment only. |
 | `report` | `contents: read`, `id-token: write` | Downloads the artifact and forwards it. It runs only trusted code from this repo and never executes anything from the artifact. |
 
 `report` runs even when `build` failed. A missing or unreadable result is sent as `error` for
@@ -108,9 +114,24 @@ workflow ref on `main`. Any failure returns the same 401.
 | 422 | The payload failed validation. The run is stored as `error`. | Final. |
 | 5xx or network error | P4A error or no answer. | Retried, with backoff, for 3 attempts in total. |
 
-**Placeholder.** Until #1374 lands, `build` writes every catalogue check as `skipped`. P4A
-stores those results and never acts on them. Results are advisory: the P4A worker build stays
-authoritative for a submission.
+**`tier1.build` (#1374).** `build` clones the policy at `commit_sha`, prepares it the way the
+P4A worker does, and runs `make build` with a dummy group id and no credentials. Results:
+
+| Status | When |
+| --- | --- |
+| `pass` | `make build` exited 0. |
+| `fail` | The policy did not build: `make build` exited non-zero, a shape problem was found during prep (for example a `gcl.yaml` property named after a Rust keyword), or there is no `Makefile` or `Cargo.toml` at `sub_path`. `details.log_excerpt` carries the end of the log. |
+| `error` | The check could not run: the clone failed, the build ran longer than 12 minutes, or the toolchain or prep hit an infrastructure failure. |
+| `skipped` | Outside this check's scope: split-model policies (until #1360), or a host other than `github.com`. |
+
+Scope: unified-model policies only. The check runs on `github.com` repositories only for now.
+
+The full log is written to the `build-log` artifact and kept for 7 days. The excerpt is the last
+200 lines, cut to the last 4000 characters.
+
+**Other checks.** Every other catalogue check is written as `skipped`. P4A stores those results
+and never acts on them. Results are advisory: the P4A worker build stays authoritative for a
+submission.
 
 ## Open decision: per-result fields
 

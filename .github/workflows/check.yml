@@ -6,9 +6,11 @@ name: policy-checks
 # App (#1373), or run manually. Three jobs, split on purpose:
 #
 #   validate-request  checks the inputs and the callback URL allowlist.
-#   build             runs the checks. contents: read only, no id-token, no
-#                     secrets. This is the job that will run the submitter's
-#                     code (#1374), so it can never mint a token.
+#   build             clones the submitted policy and runs the checks (#1374).
+#                     contents: read only, no id-token, no secrets, and the
+#                     checks run with an allowlisted environment only. This is
+#                     the job that runs the submitter's code, so it can never
+#                     mint a token.
 #   report            the only job with id-token: write. It runs trusted code
 #                     from this repo only, forwards results.json to P4A with an
 #                     OIDC token whose audience is p4a:<run_id>, and never
@@ -32,6 +34,20 @@ on:
         description: P4A results endpoint for this run (https, allowlisted origin)
         required: true
         type: string
+      repo_url:
+        description: https URL of the policy's repository (github.com, gitlab.com or bitbucket.org)
+        required: true
+        type: string
+      sub_path:
+        description: Directory of the policy inside the repository, '' for the root
+        required: false
+        type: string
+        default: ''
+      project_type:
+        description: "'unified', 'split', or '' when P4A does not know"
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -46,9 +62,31 @@ on:
         description: P4A results endpoint for this run (https, allowlisted origin)
         required: true
         type: string
+      repo_url:
+        description: https URL of the policy's repository (github.com, gitlab.com or bitbucket.org)
+        required: true
+        type: string
+      sub_path:
+        description: Directory of the policy inside the repository, '' for the root
+        required: false
+        type: string
+        default: ''
+      project_type:
+        description: "'unified', 'split', or '' when P4A does not know"
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+
+# Toolchain pins for the PDK build. Keep in step with the P4A worker image
+# (Dockerfile.worker): Rust and cargo-anypoint are the same versions.
+env:
+  RUST_TOOLCHAIN: 1.98.1
+  CARGO_ANYPOINT_VERSION: 1.8.0
+  ANYPOINT_CLI_VERSION: 1.6.14
+  ANYPOINT_PDK_PLUGIN_VERSION: 1.11.1
 
 jobs:
   validate-request:
@@ -64,12 +102,15 @@ jobs:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           RUN_ID: ${{ inputs.run_id }}
           CALLBACK_URL: ${{ inputs.callback_url }}
+          REPO_URL: ${{ inputs.repo_url }}
+          SUB_PATH: ${{ inputs.sub_path }}
+          PROJECT_TYPE: ${{ inputs.project_type }}
         run: node scripts/request.mjs
 
   build:
     needs: validate-request
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -77,9 +118,36 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Install the Rust toolchain for PDK builds
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-wasip1
+          echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - name: Install cargo-anypoint
+        run: cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
+      - name: Install the Anypoint CLI and PDK plugin
+        run: |
+          npm install -g "anypoint-cli-v4@$ANYPOINT_CLI_VERSION"
+          anypoint-cli-v4 plugins:install "anypoint-pdk-plugin@$ANYPOINT_PDK_PLUGIN_VERSION" < /dev/null
+      - name: Install this repo's dependencies (trusted code only)
+        run: npm ci --omit=dev --ignore-scripts
       - name: Run checks
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          REPO_URL: ${{ inputs.repo_url }}
+          SUB_PATH: ${{ inputs.sub_path }}
+          PROJECT_TYPE: ${{ inputs.project_type }}
+          BUILD_LOG_PATH: build-log/build.log
         run: node scripts/run-checks.mjs results.json
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-log
+          path: build-log/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload results
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: results
