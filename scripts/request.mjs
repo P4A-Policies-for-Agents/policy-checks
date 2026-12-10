@@ -14,7 +14,7 @@ export const RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 export const CALLBACK_ORIGIN_ALLOWLIST = Object.freeze([
   'https://p4a.up.railway.app',
   'https://p4a-dev.up.railway.app',
-  'https://p4a.dev',
+  'https://www.p4a.dev',
   'https://www.p4a.ai',
   'https://p4a.ai',
 ])
