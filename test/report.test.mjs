@@ -1,0 +1,213 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { checkPayload } from '../scripts/contract.mjs'
+import { buildPlaceholderPayload, loadCatalogue } from '../scripts/run-checks.mjs'
+import {
+  CALLBACK_ORIGIN_ALLOWLIST,
+  callbackPathFor,
+  validateRequest,
+} from '../scripts/request.mjs'
+import { MAX_RESULTS_BYTES, errorPayload, report, resolveBody } from '../scripts/report.mjs'
+
+const RUN_ID = '3f2b1c9e-8a44-4d3e-9d0f-6a1b2c3d4e5f'
+const SHA = 'a'.repeat(40)
+const CALLBACK = `https://p4a.up.railway.app${callbackPathFor(RUN_ID)}`
+
+const request = (over = {}) => ({ commit_sha: SHA, run_id: RUN_ID, callback_url: CALLBACK, ...over })
+
+// Schema check plus: every catalogue check appears exactly once.
+function assertPayload(payload, catalogue = loadCatalogue()) {
+  assert.deepEqual(checkPayload(payload), [])
+  const ids = payload.results.map((r) => r.check_id).sort()
+  assert.deepEqual(ids, catalogue.checks.map((c) => c.check_id).sort())
+}
+
+describe('validateRequest', () => {
+  it('accepts every allowlisted origin with the exact path', () => {
+    for (const origin of CALLBACK_ORIGIN_ALLOWLIST) {
+      const url = `${origin}${callbackPathFor(RUN_ID)}`
+      assert.deepEqual(validateRequest(request({ callback_url: url })), [])
+    }
+  })
+
+  it('rejects anything that could steer the token elsewhere', () => {
+    const bad = [
+      `http://p4a.up.railway.app${callbackPathFor(RUN_ID)}`,
+      `https://evil.example${callbackPathFor(RUN_ID)}`,
+      `https://p4a.up.railway.app.evil.example${callbackPathFor(RUN_ID)}`,
+      `https://p4a.up.railway.app@evil.example${callbackPathFor(RUN_ID)}`,
+      `https://p4a.up.railway.app:8443${callbackPathFor(RUN_ID)}`,
+      `https://localhost${callbackPathFor(RUN_ID)}`,
+      `${CALLBACK}?x=1`,
+      `${CALLBACK}#frag`,
+      `${CALLBACK}/`,
+      `https://p4a.up.railway.app/api/policy-checks/runs/${'b'.repeat(8)}-0000-4000-8000-000000000000/results`,
+      'https://p4a.up.railway.app/other',
+      '',
+    ]
+    for (const callback_url of bad) {
+      assert.notDeepEqual(validateRequest(request({ callback_url })), [], callback_url)
+    }
+  })
+
+  it('rejects a bad sha and a bad run id', () => {
+    assert.equal(validateRequest(request({ commit_sha: 'main' })).length, 1)
+    assert.ok(validateRequest(request({ run_id: 'nope' })).length >= 1)
+    assert.ok(validateRequest(request({ commit_sha: SHA.toUpperCase() })).length >= 1)
+  })
+})
+
+describe('placeholder results', () => {
+  it('cover every catalogue check and satisfy the payload contract', () => {
+    const payload = buildPlaceholderPayload()
+    assertPayload(payload)
+    assert.ok(payload.results.every((r) => r.status === 'skipped'))
+  })
+})
+
+describe('resolveBody', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'report-'))
+
+  it('forwards a parseable file unchanged', () => {
+    const p = join(dir, 'ok.json')
+    const text = JSON.stringify(buildPlaceholderPayload())
+    writeFileSync(p, text)
+    assert.equal(resolveBody(p), text)
+  })
+
+  it('turns a missing, oversized or corrupt file into error results, never fail', () => {
+    const big = join(dir, 'big.json')
+    writeFileSync(big, 'x'.repeat(MAX_RESULTS_BYTES + 1))
+    const corrupt = join(dir, 'bad.json')
+    writeFileSync(corrupt, '{nope')
+    for (const p of [join(dir, 'missing.json'), big, corrupt, undefined]) {
+      const body = JSON.parse(resolveBody(p))
+      assertPayload(body)
+      assert.ok(body.results.every((r) => r.status === 'error'))
+    }
+  })
+
+  it('errorPayload follows the catalogue', () => {
+    assertPayload(errorPayload(loadCatalogue(), 'boom'))
+  })
+})
+
+describe('report', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'report-send-'))
+  const results = join(dir, 'results.json')
+  writeFileSync(results, JSON.stringify(buildPlaceholderPayload()))
+
+  const env = {
+    RUN_ID,
+    CALLBACK_URL: CALLBACK,
+    ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.example/oidc?x=1',
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'runtime-bearer',
+  }
+
+  function fakeFetch(callbackStatuses) {
+    const calls = []
+    const queue = [...callbackStatuses]
+    const impl = async (url, init = {}) => {
+      calls.push({ url, init })
+      if (String(url).startsWith('https://token.example/')) {
+        return new Response(JSON.stringify({ value: 'jwt.value.sig' }), { status: 200 })
+      }
+      return new Response('{}', { status: queue.shift() ?? 200 })
+    }
+    return { impl, calls }
+  }
+  const noSleep = async () => {}
+
+  it('asks for the run-bound audience and posts the results with the token', async () => {
+    const { impl, calls } = fakeFetch([200])
+    const out = await report({ env, resultsPath: results, fetchImpl: impl, sleep: noSleep })
+    assert.equal(out.status, 200)
+    assert.match(calls[0].url, /&audience=p4a%3A3f2b1c9e/)
+    assert.equal(calls[0].init.headers.authorization, 'Bearer runtime-bearer')
+    assert.equal(calls[1].url, CALLBACK)
+    assert.equal(calls[1].init.headers.authorization, 'Bearer jwt.value.sig')
+    assert.equal(calls[1].init.redirect, 'error')
+    assert.equal(calls[1].init.body, readFileSync(results, 'utf8'))
+  })
+
+  it('retries a 5xx but not a 4xx', async () => {
+    const retry = fakeFetch([503, 200])
+    const ok = await report({ env, resultsPath: results, fetchImpl: retry.impl, sleep: noSleep })
+    assert.equal(ok.attempts, 2)
+
+    const final = fakeFetch([409, 200])
+    await assert.rejects(
+      report({ env, resultsPath: results, fetchImpl: final.impl, sleep: noSleep }),
+      /last status 409/,
+    )
+    assert.equal(final.calls.filter((c) => c.url === CALLBACK).length, 1)
+  })
+
+  it('refuses a bad callback before requesting any token', async () => {
+    const { impl, calls } = fakeFetch([200])
+    await assert.rejects(
+      report({
+        env: { ...env, CALLBACK_URL: 'https://evil.example/x' },
+        resultsPath: results,
+        fetchImpl: impl,
+        sleep: noSleep,
+      }),
+      /refusing to report/,
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  it('fails clearly without an id-token', async () => {
+    const { impl } = fakeFetch([200])
+    await assert.rejects(
+      report({
+        env: { RUN_ID, CALLBACK_URL: CALLBACK },
+        resultsPath: results,
+        fetchImpl: impl,
+        sleep: noSleep,
+      }),
+      /no OIDC token available/,
+    )
+  })
+})
+
+describe('check.yml', () => {
+  const text = readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8')
+  const job = (name) => {
+    const start = text.indexOf(`\n  ${name}:\n`)
+    assert.notEqual(start, -1, `job ${name} exists`)
+    const rest = text.slice(start + 1)
+    const next = rest.slice(1).search(/\n {2}[a-z-]+:\n/)
+    return next === -1 ? rest : rest.slice(0, next + 1)
+  }
+
+  it('only the report job can mint an OIDC token', () => {
+    assert.match(job('report'), /id-token: write/)
+    assert.doesNotMatch(job('build'), /id-token/)
+    assert.doesNotMatch(job('validate-request'), /id-token/)
+    // Top-level permissions, ignoring the header comments (which mention id-token by name).
+    const topLevel = text
+      .split('\njobs:')[0]
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\n')
+    assert.doesNotMatch(topLevel, /id-token/)
+  })
+
+  it('pins every action to a commit SHA', () => {
+    const uses = [...text.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1])
+    assert.ok(uses.length > 0)
+    for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/, u)
+  })
+
+  it('takes callback_url on both triggers', () => {
+    assert.equal([...text.matchAll(/callback_url:/g)].length >= 2, true)
+  })
+
+  it('reports even after a failed build, but not after a bad request', () => {
+    assert.match(job('report'), /always\(\) && needs\.validate-request\.result == 'success'/)
+  })
+})
