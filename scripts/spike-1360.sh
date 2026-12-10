@@ -10,7 +10,10 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 WORK="$RUNNER_TEMP/spike"
 mkdir -p "$WORK"
 
-row() { printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" >> "$SUMMARY"; }
+row() {
+  printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" >> "$SUMMARY"
+  echo "SPIKE-ROW | $SAMPLE | $1 | exit=$2 | ${3}s"
+}
 
 # timed NAME CMD...  -> logs a table row (exit code, seconds); never aborts.
 timed() {
@@ -94,17 +97,41 @@ if [ "$MODEL" = split ]; then
   # E3: the Makefile's GAV-fetch step, with no credentials.
   timed 'E3 make build-asset-files (fetch-policy, no creds)' make build-asset-files
 
-  # E4: the secretless alternative: build the definition locally, regenerate the
-  # config from it (no Exchange), rebuild the implementation.
+  # E4a: the definition root builds locally, no Exchange.
   def_build() { (cd "$WORK/repo/$DEF_DIR" && make build); }
   timed 'E4a definition root: make build (local)' def_build
+
+  # E1b: which file does `cargo anypoint build-policy` look for? strace the failing line.
+  sudo apt-get install -y -qq strace >/dev/null 2>&1
+  rm -rf target
+  cargo build --target wasm32-wasip1 --release >/dev/null 2>&1
+  BP=$(make -n build | grep 'cargo anypoint build-policy' | head -1 | sed 's/^@//')
+  echo "build-policy line: $BP"
+  trace() { strace -f -e trace=openat,stat,statx,newfstatat,access,readlink -o "$WORK/trace.txt" bash -c "$BP"; }
+  timed 'E1b strace of build-policy' trace
+  echo '--- last ENOENT lookups'; grep ENOENT "$WORK/trace.txt" | grep -v -E 'ld.so|/lib|/proc|/sys|locale|libgcc|libc' | tail -15
+  MISSING=$(grep ENOENT "$WORK/trace.txt" | grep -o '"[^"]*anypoint_deps[^"]*"' | tr -d '"' | tail -1)
+  echo "missing path under anypoint_deps: ${MISSING:-<none>}"
+
+  # E5: seed the fetch-policy cache from the locally built definition, then build with NO network.
+  GAV=$(cargo anypoint get-policy-definition-gav)
+  IFS=: read -r G_ORG G_ASSET G_VER <<< "$GAV"
+  SEED="$HOME/.anypoint_deps/$G_ORG/$G_ASSET/$G_VER/published"
+  mkdir -p "$SEED" && cp -R "$WORK/repo/$DEF_DIR/target/definition/." "$SEED/"
+  echo "seeded $SEED:"; ls "$SEED"
+  rm -rf target
+  timed 'E5 seed definition cache + make build (NO network)' offline_build
+  ls target/*/release/*.wasm 2>/dev/null | head -2
+
+  # E6: also regenerate config.rs from the local definition, then build (NO network).
   regen() {
     cp src/generated/config.rs "$WORK/config.committed.rs"
     cargo anypoint config-gen -m "$WORK/repo/$DEF_DIR/target/definition/gcl.yaml" -o src/generated/config.rs || return 1
     diff -q "$WORK/config.committed.rs" src/generated/config.rs && echo 'config.rs identical to committed' || echo 'config.rs DIFFERS from committed'
   }
-  timed 'E4b config-gen from the local definition' regen
-  timed 'E4c make build with regenerated config' make build
+  timed 'E6a config-gen from the local definition' regen
+  rm -rf target
+  timed 'E6b make build with regenerated config (NO network)' offline_build
 fi
 
 row 'TOTAL job script' '-' "$(( $(date +%s) - T0 ))" "$(date -u +%H:%M:%S)"

@@ -72,6 +72,6 @@ jobs:
           for i in 1 2 3; do
             docker rmi -f mulesoft/flex-gateway:1.10.0 >/dev/null 2>&1 || true
             s=$(date +%s); docker pull mulesoft/flex-gateway:1.10.0 >/dev/null; rc=$?; e=$(date +%s)
-            echo "- pull $i: exit $rc, $((e - s))s" >> "$GITHUB_STEP_SUMMARY"
+            echo "- pull $i: exit $rc, $((e - s))s" >> "$GITHUB_STEP_SUMMARY"; echo "SPIKE-DOCKER pull $i exit=$rc $((e - s))s"
           done
-          docker image inspect mulesoft/flex-gateway:1.10.0 --format '- size: {{.Size}} bytes' >> "$GITHUB_STEP_SUMMARY"
+          docker image inspect mulesoft/flex-gateway:1.10.0 --format 'SPIKE-DOCKER size {{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"
