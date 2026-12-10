@@ -26,6 +26,11 @@ function assertPayload(payload, catalogue = loadCatalogue()) {
 }
 
 describe('validateRequest', () => {
+  it('accepts the dev origin p4a.dev', () => {
+    const url = `https://p4a.dev${callbackPathFor(RUN_ID)}`
+    assert.deepEqual(validateRequest(request({ callback_url: url })), [])
+  })
+
   it('accepts every allowlisted origin with the exact path', () => {
     for (const origin of CALLBACK_ORIGIN_ALLOWLIST) {
       const url = `${origin}${callbackPathFor(RUN_ID)}`
@@ -41,6 +46,9 @@ describe('validateRequest', () => {
       `https://p4a.up.railway.app@evil.example${callbackPathFor(RUN_ID)}`,
       `https://p4a.up.railway.app:8443${callbackPathFor(RUN_ID)}`,
       `https://localhost${callbackPathFor(RUN_ID)}`,
+      `https://p4a.dev.evil.example${callbackPathFor(RUN_ID)}`,
+      `https://p4a.dev@evil.example${callbackPathFor(RUN_ID)}`,
+      `http://p4a.dev${callbackPathFor(RUN_ID)}`,
       `${CALLBACK}?x=1`,
       `${CALLBACK}#frag`,
       `${CALLBACK}/`,
