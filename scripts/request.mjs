@@ -56,6 +56,18 @@ export function validateRequest({ commit_sha, run_id, callback_url }) {
   return [...problems, ...validateCallback({ run_id, callback_url })]
 }
 
+/**
+ * Problems with the submission id (empty = acceptable). Optional: '' means the
+ * run has no submission, so no check issues are written for it.
+ */
+export function validateSubmission({ submission_id = '' }) {
+  if (submission_id === '') return []
+  if (typeof submission_id !== 'string' || !RUN_ID_RE.test(submission_id)) {
+    return ['submission_id must be a lowercase UUID or empty']
+  }
+  return []
+}
+
 // Hosts a policy may be cloned from. The build check only builds GitHub
 // repositories for now (others report skipped); the allowlist is wider so a
 // later check can cover them without a contract change.
@@ -117,6 +129,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       run_id: process.env.RUN_ID,
       callback_url: process.env.CALLBACK_URL,
     }),
+    ...validateSubmission({ submission_id: process.env.SUBMISSION_ID ?? '' }),
     ...validateRepo({
       repo_url: process.env.REPO_URL,
       sub_path: process.env.SUB_PATH ?? '',

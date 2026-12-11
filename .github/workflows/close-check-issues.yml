@@ -1,0 +1,42 @@
+name: close-check-issues
+
+# Closes the open check-result issues of one submission (P4A #1358). Dispatched
+# by P4A through the p4a-policy-checks-dispatcher App when a submission is
+# rejected or withdrawn. It runs trusted code from this repo only, with the
+# job's own token and `issues: write`, and nothing from a submission is checked
+# out or executed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      submission_id:
+        description: P4A policy_submissions id whose check issues are closed
+        required: true
+        type: string
+      reason:
+        description: Why the submission is closing
+        required: true
+        type: choice
+        options: [rejected, withdrawn]
+
+permissions:
+  contents: read
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out this repo (trusted code only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Close the submission's check issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SUBMISSION_ID: ${{ inputs.submission_id }}
+          REASON: ${{ inputs.reason }}
+        run: node scripts/close-check-issues.mjs

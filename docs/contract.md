@@ -63,7 +63,8 @@ Rules:
 - `commit_sha`, `tier`, `started_at` and `finished_at` are **not** in the payload. P4A holds
   them on the `policy_check_runs` row, and the callback is authenticated against that run.
 - Up to 50 results per run. Message up to 500 characters. Log excerpt up to 4000.
-- `issue_url` is accepted but P4A drops it before storing the run. It is not kept as data.
+- `issue_url` is the GitHub issue the `issues` job opened for a `fail` result (#1358). P4A
+  stores it only when it points at an issue in this repository. Any other value is dropped.
 
 ## Dispatch and callback (#1373)
 
@@ -78,21 +79,24 @@ P4A starts a run with `workflow_dispatch` on `check.yml` at `main`, through the
 | `repo_url` | `https://<host>/<owner>/<repo>`. Host is `github.com`, `gitlab.com` or `bitbucket.org`. No credentials, port, query or fragment. |
 | `sub_path` | Directory of the policy inside the repository, `''` for the root. Relative, plain segments only (no `..`, no absolute paths). |
 | `project_type` | `unified`, `split`, or `''` when P4A does not know. |
+| `submission_id` | The P4A `policy_submissions` id, or `''` when the run has no submission. Lowercase UUID. Check issues are written only when it is set (#1358). |
 
 `validate-request` checks all of these before any code runs (`validateRequest` and `validateRepo`
-in `scripts/request.mjs`). `sub_path` and `project_type` default to `''` on both triggers.
+and `validateSubmission` in `scripts/request.mjs`). `sub_path`, `project_type` and
+`submission_id` default to `''` on both triggers.
 
 The callback origin must be one of the entries in `CALLBACK_ORIGIN_ALLOWLIST` in
 `scripts/request.mjs`. The same list is mirrored in P4A's `lib/policy-checks/config.ts`, and a
 change must update both. The URL must be https, with no query, fragment, credentials or port.
 
-The workflow has three jobs, split on purpose:
+The workflow has these jobs, split on purpose (`tools` only restores and saves the toolchain cache):
 
 | Job | Permissions | Does |
 | --- | --- | --- |
 | `validate-request` | `contents: read` | Checks the inputs and the callback URL. |
 | `build` | `contents: read`, no id-token, no secrets | Installs the pinned toolchain, clones the policy at `commit_sha`, runs the checks, and uploads `results.json` and the build log. This is the job that runs submitter code, so it cannot mint a token. The checks see an allowlisted environment only. |
-| `report` | `contents: read`, `id-token: write` | Downloads the artifact and forwards it. It runs only trusted code from this repo and never executes anything from the artifact. |
+| `issues` | `contents: read`, `issues: write`, no id-token, no secrets | Runs only when `submission_id` is set. Opens, updates and closes the check issues for the submission (see below) and uploads `results-linked`, a copy of `results.json` with `issue_url` set. Trusted code from this repo only. It reads the results as data. |
+| `report` | `contents: read`, `id-token: write` | Downloads `results-linked` if present, otherwise `results`, and forwards it. It runs only trusted code from this repo and never executes anything from the artifact. |
 
 `report` runs even when `build` failed. A missing or unreadable result is sent as `error` for
 every check, which never blocks a submission.
@@ -136,6 +140,40 @@ The full log is written to the `build-log` artifact and kept for 7 days. The exc
 **Other checks.** Every other catalogue check is written as `skipped`. P4A stores those results
 and never acts on them. Results are advisory: the P4A worker build stays authoritative for a
 submission.
+
+## Check issues (#1358)
+
+When a run has a `submission_id`, the `issues` job keeps one open issue per failing check per
+submission, in this repository. Issues are not opened on the submitter's repository: a workflow
+token can only write to the repository it runs in, and P4A holds no write access to submitter
+repositories. Each issue links to the submitted source at the checked commit.
+
+| Result | Effect |
+| --- | --- |
+| `fail` | Opens the issue, or updates the open one (title, body, latest run). |
+| `pass` | Closes any open issue for that check, with a comment naming the run. |
+| `warn`, `error`, `skipped` | No change. A `warn` never opens an issue. |
+
+- **Key.** Each issue body starts with `<!-- p4a-check: submission=<id> check=<check_id> -->`.
+  Issues carry the `policy-check` label, and only labelled issues are read. A re-run updates the
+  oldest matching issue rather than opening another.
+- **Title.** `[<check_id>] <first line of the message>`.
+- **Severity** comes from the catalogue, never from the result.
+- **Untrusted text.** The message, locations and log excerpt are sanitised: comment markers are
+  stripped (so the key cannot be forged), `@mentions` and `#123` references are broken, control
+  characters are removed, and lengths are capped. The log excerpt sits in a fence longer than
+  any backtick run inside it.
+- **Limits.** At most 10 new issues and 25 writes per run. Anything over the limit is logged and
+  left unlinked.
+- **Failures never block the report.** If the open issues cannot be listed, no issue is written
+  (a re-run could otherwise open duplicates) and the unlinked results are forwarded. If the job
+  fails outright, `report` forwards `results.json` as before.
+
+**Closing on reject or withdraw.** `close-check-issues.yml` is a `workflow_dispatch`-only
+workflow with inputs `submission_id` (UUID) and `reason` (`rejected` or `withdrawn`). P4A
+dispatches it through the same App when a submission is rejected or withdrawn. It closes every
+open issue keyed to that submission as `not_planned`, with a comment giving the reason, and no
+other issue. It checks out only this repository and runs nothing from a submission.
 
 ## Open decision: per-result fields
 
