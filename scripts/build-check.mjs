@@ -406,12 +406,12 @@ async function runSplitBuild(input, opts, deps) {
     const defDir = subPath ? join(defClone, subPath) : defClone
     const implDir = implementationSubPath ? join(implClone, implementationSubPath) : implClone
     const missing = [
-      ...(existsSync(join(defDir, 'Makefile')) ? [] : [`a Makefile at the definition root ${subPath ? `"${subPath}"` : '(repository root)'}`]),
+      ...(existsSync(join(defDir, 'Makefile')) ? [] : [`Makefile at the definition root ${subPath ? `"${subPath}"` : '(repository root)'}`]),
       ...['Makefile', 'Cargo.toml']
         .filter((f) => !existsSync(join(implDir, f)))
-        .map((f) => `a ${f} at the implementation root ${implementationSubPath ? `"${implementationSubPath}"` : '(repository root)'}`),
+        .map((f) => `${f} at the implementation root ${implementationSubPath ? `"${implementationSubPath}"` : '(repository root)'}`),
     ]
-    if (missing.length > 0) return { status: 'fail', message: clipMessage(`No ${missing.join(', no ')}.`) }
+    if (missing.length > 0) return { status: 'fail', message: clipMessage(`Missing ${missing.join(' and ')}.`) }
 
     const excerpt = () => ({ log_excerpt: logExcerpt(readFileSync(logPath, 'utf8')) })
     const runStep = async (label, dir, env, target, timeoutMs) => {
