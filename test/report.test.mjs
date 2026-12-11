@@ -217,10 +217,10 @@ describe('check.yml', () => {
   })
 
   it('takes the repository inputs on both triggers, with safe defaults', () => {
-    for (const key of ['repo_url', 'sub_path', 'project_type']) {
+    for (const key of ['repo_url', 'sub_path', 'project_type', 'submission_id']) {
       assert.equal([...text.matchAll(new RegExp(`\\n {6}${key}:\\n`, 'g'))].length, 2, key)
     }
-    assert.equal([...text.matchAll(/\n {8}default: ''\n/g)].length, 4)
+    assert.equal([...text.matchAll(/\n {8}default: ''\n/g)].length, 6)
   })
 
   it('keeps the build log for 7 days and the results for 1', () => {
@@ -258,5 +258,50 @@ describe('check.yml', () => {
   it('build waits for tools but still runs when the cache step fails', () => {
     assert.match(job('build'), /needs: \[validate-request, tools\]/)
     assert.match(job('build'), /needs\.tools\.result != 'cancelled'/)
+  })
+})
+
+describe('check issues (#1358)', () => {
+  const read = (f) => readFileSync(new URL(`../.github/workflows/${f}`, import.meta.url), 'utf8')
+  const text = read('check.yml')
+  const job = (name) => {
+    const start = text.indexOf(`\n  ${name}:\n`)
+    assert.notEqual(start, -1, `job ${name} exists`)
+    const rest = text.slice(start + 1)
+    const next = rest.slice(1).search(/\n {2}[a-z-]+:\n/)
+    return next === -1 ? rest : rest.slice(0, next + 1)
+  }
+
+  it('the issues job is the only job with issues: write, and it has no id-token or secrets', () => {
+    assert.match(job('issues'), /issues: write/)
+    assert.doesNotMatch(job('issues'), /id-token/)
+    assert.doesNotMatch(job('issues'), /secrets\./)
+    for (const other of ['validate-request', 'tools', 'build', 'report']) {
+      assert.doesNotMatch(job(other), /issues: write/, other)
+    }
+  })
+
+  it('the issues job runs only for a submission, and never checks out the submitted repo', () => {
+    assert.match(job('issues'), /inputs\.submission_id != ''/)
+    assert.match(job('issues'), /persist-credentials: false/)
+    assert.doesNotMatch(job('issues'), /repository: \$\{\{ inputs\.repo_url/)
+    assert.doesNotMatch(job('issues'), /ref: \$\{\{ inputs\.commit_sha/)
+  })
+
+  it('report waits for the issues job and prefers the linked results', () => {
+    assert.match(job('report'), /needs: \[validate-request, build, issues\]/)
+    assert.match(job('report'), /name: results-linked/)
+    assert.match(job('report'), /linked\/results\.json/)
+  })
+
+  it('the close workflow is dispatch-only, closes with the job token, and runs no submitted code', () => {
+    const close = read('close-check-issues.yml')
+    assert.match(close, /\non:\n {2}workflow_dispatch:\n/)
+    assert.doesNotMatch(close, /workflow_call|pull_request|push:/)
+    assert.match(close, /issues: write/)
+    assert.doesNotMatch(close, /id-token|secrets\./)
+    assert.match(close, /options: \[rejected, withdrawn\]/)
+    const uses = [...close.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1])
+    for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/, u)
   })
 })

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { validateRepo } from '../scripts/request.mjs'
+import { validateRepo, validateSubmission } from '../scripts/request.mjs'
 
 const OK = { repo_url: 'https://github.com/example-org/my-policy', sub_path: '', project_type: 'unified' }
 
@@ -57,4 +57,18 @@ describe('validateRepo', () => {
   it('treats a missing sub_path and project_type as the defaults', () => {
     assert.deepEqual(validateRepo({ repo_url: OK.repo_url }), [])
   })
+})
+
+describe('validateSubmission (#1358)', () => {
+  it('accepts an empty id or a lowercase UUID', () => {
+    assert.deepEqual(validateSubmission({ submission_id: '' }), [])
+    assert.deepEqual(validateSubmission({}), [])
+    assert.deepEqual(validateSubmission({ submission_id: '11111111-2222-4333-8444-555555555555' }), [])
+  })
+
+  for (const bad of ['nope', '11111111-2222-4333-8444-55555555555A', ' 11111111-2222-4333-8444-555555555555', 42]) {
+    it(`rejects ${JSON.stringify(bad)}`, () => {
+      assert.equal(validateSubmission({ submission_id: bad }).length, 1)
+    })
+  }
 })
