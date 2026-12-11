@@ -8,7 +8,8 @@ submission checks. Epic P4A #1357.
 - `checks/catalogue.json`: every check, its stable id, severity and default action.
 - `schema/`: JSON Schema for the catalogue and for the run payload a check run reports back.
 - `docs/contract.md`: what each status means and how P4A maps it.
-- `.github/workflows/check.yml`: the workflow P4A dispatches. Skeleton for now (#1361).
+- `.github/workflows/check.yml`: the workflow P4A dispatches to run the checks.
+- `.github/workflows/close-check-issues.yml`: closes a submission's check issues when P4A rejects or withdraws it (#1358).
 - `scripts/`, `test/`: validate the catalogue and the contract. `npm run validate`, `npm test`.
 
 ## What is not in this repo
@@ -16,7 +17,8 @@ submission checks. Epic P4A #1357.
 - **No submitter code.** Checks run against the commit the submitter pushed, in a
   checkout made by the workflow. Nothing from a submission is committed here.
 - **No secrets.** The workflow reads no repository or organisation secrets. It asks for
-  read-only `contents` scope. P4A holds the GitHub App key and the Anypoint credentials;
+  read-only `contents` scope, plus `issues: write` in the job that keeps the check issues in this
+  repository (#1358). P4A holds the GitHub App key and the Anypoint credentials;
   they never reach this repo or its runners.
 - **No P4A logic.** P4A validates results, maps statuses and decides send-back. That lives
   in the P4A web app.
