@@ -36,6 +36,11 @@ Check ids are stable, dotted, and carry the tier: `tier<N>.<name>`.
 Phase 1 (MVP) enforces one check, `tier1.build`, as a blocker that sends the submission
 back. Every other check ships as `warn` and is promoted one at a time (Phase 2, #1386).
 
+A check run that ends with any `fail` result turns the workflow run red, after the results
+have been sent to P4A (#12). `error` and `skipped` results stay green: P4A never treats them
+as a failure of the submission. The red run is only a signal in the Actions list; P4A reads
+the results from the callback, never the workflow conclusion.
+
 ## Working on this repo
 
 ```sh

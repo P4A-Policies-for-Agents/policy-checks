@@ -10,7 +10,7 @@ import {
   callbackPathFor,
   validateRequest,
 } from '../scripts/request.mjs'
-import { MAX_RESULTS_BYTES, errorPayload, report, resolveBody } from '../scripts/report.mjs'
+import { MAX_RESULTS_BYTES, errorPayload, failedCheckIds, report, resolveBody } from '../scripts/report.mjs'
 
 const RUN_ID = '3f2b1c9e-8a44-4d3e-9d0f-6a1b2c3d4e5f'
 const SHA = 'a'.repeat(40)
@@ -258,6 +258,49 @@ describe('check.yml', () => {
   it('build waits for tools but still runs when the cache step fails', () => {
     assert.match(job('build'), /needs: \[validate-request, tools\]/)
     assert.match(job('build'), /needs\.tools\.result != 'cancelled'/)
+  })
+})
+
+describe('failedCheckIds', () => {
+  const body = (...statuses) =>
+    JSON.stringify({
+      results: statuses.map((status, i) => ({ check_id: `tier1.c${i}`, status })),
+    })
+
+  it('lists only the checks that failed', () => {
+    assert.deepEqual(failedCheckIds(body('pass', 'fail', 'warn', 'fail')), ['tier1.c1', 'tier1.c3'])
+  })
+
+  it('does not count error or skipped results', () => {
+    assert.deepEqual(failedCheckIds(body('error', 'skipped', 'pass')), [])
+  })
+
+  it('returns nothing for a payload it cannot read', () => {
+    assert.deepEqual(failedCheckIds('not json'), [])
+    assert.deepEqual(failedCheckIds('{}'), [])
+  })
+
+  it('is reported by report() after the callback was accepted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'report-fail-'))
+    const path = join(dir, 'results.json')
+    writeFileSync(path, body('fail'))
+    const impl = async (url) =>
+      String(url).startsWith('https://token.example/')
+        ? new Response(JSON.stringify({ value: 'jwt.value.sig' }), { status: 200 })
+        : new Response('{}', { status: 200 })
+    const out = await report({
+      env: {
+        RUN_ID,
+        CALLBACK_URL: CALLBACK,
+        ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.example/oidc?x=1',
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'runtime-bearer',
+      },
+      resultsPath: path,
+      fetchImpl: impl,
+      sleep: async () => {},
+    })
+    assert.equal(out.status, 200)
+    assert.deepEqual(out.failed, ['tier1.c0'])
   })
 })
 

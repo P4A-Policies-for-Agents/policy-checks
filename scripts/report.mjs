@@ -50,6 +50,21 @@ export function resolveBody(path, catalogue = loadCatalogue()) {
   }
 }
 
+/**
+ * Ids of the checks that ended `fail` in the JSON text sent to P4A. Only `fail`
+ * counts: `error` means the harness reached no verdict and `skipped` means the
+ * check did not apply. Never throws.
+ */
+export function failedCheckIds(body) {
+  try {
+    const results = JSON.parse(body)?.results
+    if (!Array.isArray(results)) return []
+    return results.filter((r) => r?.status === 'fail').map((r) => String(r.check_id))
+  } catch {
+    return []
+  }
+}
+
 export async function requestOidcToken({ env, fetchImpl = fetch }) {
   const url = env.ACTIONS_ID_TOKEN_REQUEST_URL
   const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN
@@ -85,7 +100,7 @@ export async function report({ env, resultsPath, fetchImpl = fetch, sleep = (ms)
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
       lastStatus = res.status
-      if (res.ok) return { status: res.status, attempts: attempt }
+      if (res.ok) return { status: res.status, attempts: attempt, failed: failedCheckIds(body) }
       // 4xx is final (401 bad token, 409 already reported, 422 rejected).
       if (res.status < 500) break
     } catch {
@@ -98,8 +113,17 @@ export async function report({ env, resultsPath, fetchImpl = fetch, sleep = (ms)
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
-    const { status, attempts } = await report({ env: process.env, resultsPath: process.argv[2] })
+    const { status, attempts, failed } = await report({
+      env: process.env,
+      resultsPath: process.argv[2],
+    })
     console.log(`Reported to P4A (${status}, attempt ${attempts}).`)
+    // The results are already with P4A, so a red run only tells people looking
+    // at the Actions list that the policy failed a check (#12).
+    if (failed.length > 0) {
+      console.log(`::error::Policy failed ${failed.length} check(s): ${failed.join(', ')}`)
+      process.exit(1)
+    }
   } catch (err) {
     console.log(`::error::${err instanceof Error ? err.message : 'report failed'}`)
     process.exit(1)
