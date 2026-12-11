@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { validateRepo, validateSubmission } from '../scripts/request.mjs'
+import { validateImplementation, validateRepo, validateSubmission } from '../scripts/request.mjs'
 
 const OK = { repo_url: 'https://github.com/example-org/my-policy', sub_path: '', project_type: 'unified' }
 
@@ -71,4 +71,38 @@ describe('validateSubmission (#1358)', () => {
       assert.equal(validateSubmission({ submission_id: bad }).length, 1)
     })
   }
+})
+
+describe('validateImplementation', () => {
+  const IMPL = {
+    project_type: 'split',
+    implementation_repo_url: 'https://github.com/example-org/my-policy',
+    implementation_sub_path: 'my-flex',
+    implementation_commit_sha: 'a'.repeat(40),
+  }
+
+  it('accepts a dispatch with no implementation inputs, for any project type', () => {
+    for (const project_type of ['', 'unified', 'split']) assert.deepEqual(validateImplementation({ project_type }), [])
+  })
+
+  it('accepts a full split dispatch, with or without a sub path', () => {
+    assert.deepEqual(validateImplementation(IMPL), [])
+    assert.deepEqual(validateImplementation({ ...IMPL, implementation_sub_path: '' }), [])
+  })
+
+  it('rejects implementation inputs on a non-split policy', () => {
+    assert.match(validateImplementation({ ...IMPL, project_type: 'unified' }).join(), /only valid when project_type is 'split'/)
+  })
+
+  it('requires the repository and a full SHA once any input is set', () => {
+    assert.match(validateImplementation({ ...IMPL, implementation_repo_url: '' }).join(), /implementation_repo_url is required/)
+    assert.match(validateImplementation({ ...IMPL, implementation_commit_sha: 'abc' }).join(), /full 40-character/)
+    assert.match(validateImplementation({ ...IMPL, implementation_commit_sha: '' }).join(), /full 40-character/)
+  })
+
+  it('applies the repository rules to the implementation repo and sub path', () => {
+    assert.match(validateImplementation({ ...IMPL, implementation_repo_url: 'https://evil.example/o/r' }).join(), /host is not allowed/)
+    assert.match(validateImplementation({ ...IMPL, implementation_sub_path: '../x' }).join(), /sub_path/)
+    assert.match(validateImplementation({ ...IMPL, implementation_repo_url: 'http://github.com/o/r' }).join(), /must be https/)
+  })
 })

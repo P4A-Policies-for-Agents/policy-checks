@@ -217,10 +217,10 @@ describe('check.yml', () => {
   })
 
   it('takes the repository inputs on both triggers, with safe defaults', () => {
-    for (const key of ['repo_url', 'sub_path', 'project_type', 'submission_id']) {
+    for (const key of ['repo_url', 'sub_path', 'project_type', 'implementation_repo_url', 'implementation_sub_path', 'implementation_commit_sha', 'submission_id']) {
       assert.equal([...text.matchAll(new RegExp(`\\n {6}${key}:\\n`, 'g'))].length, 2, key)
     }
-    assert.equal([...text.matchAll(/\n {8}default: ''\n/g)].length, 6)
+    assert.equal([...text.matchAll(/\n {8}default: ''\n/g)].length, 12)
   })
 
   it('keeps the build log for 7 days and the results for 1', () => {

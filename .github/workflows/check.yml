@@ -54,6 +54,21 @@ on:
         required: false
         type: string
         default: ''
+      implementation_repo_url:
+        description: "Split model only: https URL of the implementation repository, '' when there is none or it is not known"
+        required: false
+        type: string
+        default: ''
+      implementation_sub_path:
+        description: "Split model only: directory of the implementation inside its repository, '' for the root"
+        required: false
+        type: string
+        default: ''
+      implementation_commit_sha:
+        description: "Split model only: full 40-character SHA of the implementation commit, '' when there is none"
+        required: false
+        type: string
+        default: ''
       submission_id:
         description: P4A policy_submissions id the run is for, '' when there is none (no check issues are written)
         required: false
@@ -84,6 +99,21 @@ on:
         default: ''
       project_type:
         description: "'unified', 'split', or '' when P4A does not know"
+        required: false
+        type: string
+        default: ''
+      implementation_repo_url:
+        description: "Split model only: https URL of the implementation repository, '' when there is none or it is not known"
+        required: false
+        type: string
+        default: ''
+      implementation_sub_path:
+        description: "Split model only: directory of the implementation inside its repository, '' for the root"
+        required: false
+        type: string
+        default: ''
+      implementation_commit_sha:
+        description: "Split model only: full 40-character SHA of the implementation commit, '' when there is none"
         required: false
         type: string
         default: ''
@@ -123,6 +153,9 @@ jobs:
           REPO_URL: ${{ inputs.repo_url }}
           SUB_PATH: ${{ inputs.sub_path }}
           PROJECT_TYPE: ${{ inputs.project_type }}
+          IMPLEMENTATION_REPO_URL: ${{ inputs.implementation_repo_url }}
+          IMPLEMENTATION_SUB_PATH: ${{ inputs.implementation_sub_path }}
+          IMPLEMENTATION_COMMIT_SHA: ${{ inputs.implementation_commit_sha }}
           SUBMISSION_ID: ${{ inputs.submission_id }}
         run: node scripts/request.mjs
 
@@ -232,6 +265,9 @@ jobs:
           REPO_URL: ${{ inputs.repo_url }}
           SUB_PATH: ${{ inputs.sub_path }}
           PROJECT_TYPE: ${{ inputs.project_type }}
+          IMPLEMENTATION_REPO_URL: ${{ inputs.implementation_repo_url }}
+          IMPLEMENTATION_SUB_PATH: ${{ inputs.implementation_sub_path }}
+          IMPLEMENTATION_COMMIT_SHA: ${{ inputs.implementation_commit_sha }}
           BUILD_LOG_PATH: build-log/build.log
         run: node scripts/run-checks.mjs results.json
       - name: Keep the build log

@@ -58,6 +58,9 @@ export async function runChecks(env = process.env) {
       repoUrl: env.REPO_URL,
       subPath: env.SUB_PATH ?? '',
       projectType: env.PROJECT_TYPE ?? '',
+      implementationRepoUrl: env.IMPLEMENTATION_REPO_URL ?? '',
+      implementationSubPath: env.IMPLEMENTATION_SUB_PATH ?? '',
+      implementationCommitSha: env.IMPLEMENTATION_COMMIT_SHA ?? '',
     },
     { logPath: env.BUILD_LOG_PATH ?? 'build-log/build.log', workRoot: env.RUNNER_TEMP },
   )

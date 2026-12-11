@@ -12,6 +12,7 @@ import {
   defaultDeps,
   logExcerpt,
   runBuildCheck,
+  writeCredentialShim,
 } from '../scripts/build-check.mjs'
 import { DUMMY_GROUP_ID } from '../scripts/build-prep.mjs'
 
@@ -240,12 +241,12 @@ describe('runBuildCheck outcomes', () => {
     }
   })
 
-  test('skipped: split-model policies until #1360', async () => {
+  test('skipped: a split policy dispatched without its implementation repository', async () => {
     const ws = workspace()
     try {
       const r = await runBuildCheck({ commitSha: SHA, repoUrl: GH, subPath: '', projectType: 'split' }, ws)
       assert.equal(r.status, 'skipped')
-      assert.match(r.message, /#1360/)
+      assert.match(r.message, /implementation repository/)
     } finally {
       rmSync(ws.root, { recursive: true, force: true })
     }
@@ -335,6 +336,247 @@ describe('defaultDeps.clone against a real local repository', () => {
       assert.ok(existsSync(ws.logPath))
     } finally {
       rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+})
+
+const IMPL_SHA = 'b'.repeat(40)
+const splitInput = {
+  commitSha: SHA,
+  repoUrl: GH,
+  subPath: 'my-definition',
+  projectType: 'split',
+  implementationRepoUrl: GH,
+  implementationSubPath: 'my-flex',
+  implementationCommitSha: SHA,
+}
+const splitFiles = {
+  'my-definition/Makefile': 'build:\n\ttrue\n',
+  'my-definition/target/definition/gcl.yaml': 'x: 1\n',
+  'my-flex/Makefile': 'build:\n\ttrue\n',
+  'my-flex/Cargo.toml': CARGO_TOML,
+}
+
+describe('runBuildCheck, split model', () => {
+  const baseDeps = (over = {}) => ({
+    clone: cloneWriting(splitFiles),
+    probeCargoTargetDir: async () => undefined,
+    makeTargetExists: async () => false,
+    findCli: () => '/usr/local/bin/anypoint-cli-v4',
+    runMake: async () => ({ code: 0 }),
+    ...over,
+  })
+
+  test('pass: builds the definition, then the implementation behind the shim', async () => {
+    const ws = workspace()
+    try {
+      const calls = []
+      const r = await runBuildCheck(splitInput, {
+        ...ws,
+        deps: baseDeps({
+          runMake: async ({ policyDir, env, target }) => {
+            calls.push({ dir: policyDir.split('/').slice(-2).join('/'), target, shimmed: env.PATH.split(':')[0].endsWith('/shim') })
+            return { code: 0 }
+          },
+        }),
+      })
+      assert.equal(r.status, 'pass')
+      assert.deepEqual(calls.map((c) => [c.dir, c.target, c.shimmed]), [
+        ['src/my-definition', 'build', false],
+        ['src/my-flex', 'build', true],
+      ])
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('runs build-asset-files before build when the implementation has it', async () => {
+    const ws = workspace()
+    try {
+      const targets = []
+      const r = await runBuildCheck(splitInput, {
+        ...ws,
+        deps: baseDeps({
+          makeTargetExists: async ({ target }) => target === 'build-asset-files',
+          runMake: async ({ policyDir, target }) => {
+            targets.push(`${policyDir.split('/').pop()}:${target}`)
+            return { code: 0 }
+          },
+        }),
+      })
+      assert.equal(r.status, 'pass')
+      assert.deepEqual(targets, ['my-definition:build', 'my-flex:build-asset-files', 'my-flex:build'])
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('uses two clones when the implementation is a different repository or commit', async () => {
+    const ws = workspace()
+    try {
+      const cloned = []
+      const r = await runBuildCheck(
+        { ...splitInput, implementationCommitSha: IMPL_SHA },
+        {
+          ...ws,
+          deps: baseDeps({
+            clone: async ({ repoUrl, commitSha, dir }) => {
+              cloned.push([repoUrl, commitSha.slice(0, 1), dir.split('/').pop()])
+              return cloneWriting(splitFiles)({ dir })
+            },
+          }),
+        },
+      )
+      assert.equal(r.status, 'pass')
+      assert.deepEqual(cloned, [[GH, 'a', 'def-src'], [GH, 'b', 'impl-src']])
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('fail: the definition does not build', async () => {
+    const ws = workspace()
+    try {
+      const r = await runBuildCheck(splitInput, {
+        ...ws,
+        deps: baseDeps({
+          runMake: async ({ logPath }) => {
+            appendFileSync(logPath, 'error: bad gcl\n')
+            return { code: 2 }
+          },
+        }),
+      })
+      assert.equal(r.status, 'fail')
+      assert.match(r.message, /^definition: make build failed \(exit 2\)/)
+      assert.match(r.details.log_excerpt, /error: bad gcl/)
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('fail: the definition build leaves no target/definition', async () => {
+    const ws = workspace()
+    try {
+      const { 'my-definition/target/definition/gcl.yaml': _drop, ...files } = splitFiles
+      const r = await runBuildCheck(splitInput, { ...ws, deps: baseDeps({ clone: cloneWriting(files) }) })
+      assert.equal(r.status, 'fail')
+      assert.match(r.message, /did not produce target\/definition/)
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('fail: the implementation does not compile, with the log excerpt', async () => {
+    const ws = workspace()
+    try {
+      const r = await runBuildCheck(splitInput, {
+        ...ws,
+        deps: baseDeps({
+          runMake: async ({ policyDir, logPath }) => {
+            if (!policyDir.endsWith('my-flex')) return { code: 0 }
+            appendFileSync(logPath, 'error[E0425]: cannot find value\n')
+            return { code: 101 }
+          },
+        }),
+      })
+      assert.equal(r.status, 'fail')
+      assert.match(r.message, /^implementation: make build failed \(exit 101\)/)
+      assert.match(r.details.log_excerpt, /E0425/)
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('fail: a Makefile or Cargo.toml is missing at a root', async () => {
+    const ws = workspace()
+    try {
+      const r = await runBuildCheck(splitInput, {
+        ...ws,
+        deps: baseDeps({ clone: cloneWriting({ 'my-definition/Makefile': 'x:\n' }) }),
+      })
+      assert.equal(r.status, 'fail')
+      assert.match(r.message, /implementation root "my-flex"/)
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+
+  test('error, never fail: timeouts, clone failures and a missing CLI', async () => {
+    for (const [name, deps, re] of [
+      ['definition timeout', baseDeps({ runMake: async () => ({ code: null, timedOut: true }) }), /did not finish/],
+      ['implementation timeout', baseDeps({ runMake: async ({ policyDir }) => (policyDir.endsWith('my-flex') ? { code: null, timedOut: true } : { code: 0 }) }), /did not finish/],
+      ['clone failure', baseDeps({ clone: async () => ({ ok: false, reason: 'git fetch failed' }) }), /Could not fetch the definition commit/],
+      ['missing CLI', baseDeps({ findCli: () => undefined }), /Anypoint CLI is not installed/],
+    ]) {
+      const ws = workspace()
+      try {
+        const r = await runBuildCheck(splitInput, { ...ws, deps })
+        assert.equal(r.status, 'error', name)
+        assert.match(r.message, re, name)
+      } finally {
+        rmSync(ws.root, { recursive: true, force: true })
+      }
+    }
+  })
+
+  test('skipped: a split policy on a host other than github.com', async () => {
+    const ws = workspace()
+    try {
+      const r = await runBuildCheck(
+        { ...splitInput, implementationRepoUrl: 'https://gitlab.com/example/impl' },
+        { ...ws, deps: baseDeps() },
+      )
+      assert.equal(r.status, 'skipped')
+    } finally {
+      rmSync(ws.root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('writeCredentialShim', () => {
+  function setup() {
+    const root = mkdtempSync(join(tmpdir(), 'shim-test-'))
+    const definitionOutput = join(root, 'def-out')
+    mkdirSync(definitionOutput, { recursive: true })
+    writeFileSync(join(definitionOutput, 'gcl.yaml'), 'x: 1\n')
+    const realCli = join(root, 'real-cli')
+    writeFileSync(realCli, '#!/bin/sh\necho "real:$*"\n', { mode: 0o755 })
+    const dir = writeCredentialShim({ dir: join(root, 'shim'), definitionOutput, realCli })
+    const run = (...args) =>
+      execFileSync(join(dir, 'anypoint-cli-v4'), args, { env: { PATH: '/usr/bin:/bin', HOME: join(root, 'home') }, encoding: 'utf8' })
+    return { root, run }
+  }
+
+  test('fetch-policy seeds the Exchange cache from the local definition', () => {
+    const { root, run } = setup()
+    try {
+      const out = run('pdk', 'fetch-policy', '--gav=g1:my-asset:1.2.3')
+      assert.match(out, /seeded/)
+      assert.equal(readFileSync(join(root, 'home/.exchange/exchange_modules/g1/my-asset/1.2.3/gcl.yaml'), 'utf8'), 'x: 1\n')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('fetch-policy rejects a malformed or path-like --gav', () => {
+    const { root, run } = setup()
+    try {
+      for (const gav of ['--gav=../../etc:a:1', '--gav=g;rm:a:1.0.0', '--gav=g:a:1:2', '--gav=']) {
+        assert.throws(() => run('pdk', 'fetch-policy', gav), undefined, gav)
+      }
+      assert.equal(existsSync(join(root, 'home')), false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('install-policy is a no-op and every other command goes to the real CLI', () => {
+    const { root, run } = setup()
+    try {
+      assert.match(run('pdk', 'install-policy', '--target', 't', '--path', 'p'), /skipped/)
+      assert.equal(run('pdk', 'policy-project', 'definition', 'get', 'x').trim(), 'real:pdk policy-project definition get x')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })
