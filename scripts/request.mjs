@@ -120,6 +120,39 @@ export function validateRepo({ repo_url, sub_path = '', project_type = '' }) {
   return problems
 }
 
+/**
+ * Problems with the implementation repository of a split-model policy
+ * (empty = acceptable). All three values are optional: a dispatch without them
+ * still validates, and the build check reports `skipped` for a split policy it
+ * has no implementation for. When any is set, the repository follows the same
+ * rules as `repo_url`, the commit must be a full SHA, and the policy must be
+ * a split one.
+ */
+export function validateImplementation({
+  project_type = '',
+  implementation_repo_url = '',
+  implementation_sub_path = '',
+  implementation_commit_sha = '',
+}) {
+  const given = [implementation_repo_url, implementation_sub_path, implementation_commit_sha].some(
+    (v) => v !== '' && v !== undefined,
+  )
+  if (!given) return []
+  const problems = []
+  if (project_type !== 'split') problems.push("implementation_* inputs are only valid when project_type is 'split'")
+  if (implementation_repo_url === '') problems.push('implementation_repo_url is required when other implementation_* inputs are set')
+  else {
+    problems.push(
+      ...validateRepo({ repo_url: implementation_repo_url, sub_path: implementation_sub_path, project_type })
+        .map((p) => `implementation: ${p}`),
+    )
+  }
+  if (typeof implementation_commit_sha !== 'string' || !SHA_RE.test(implementation_commit_sha)) {
+    problems.push('implementation_commit_sha must be a full 40-character lowercase SHA')
+  }
+  return problems
+}
+
 // CLI for the workflow: reads the values from the environment (never
 // interpolated into the shell script).
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -134,6 +167,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       repo_url: process.env.REPO_URL,
       sub_path: process.env.SUB_PATH ?? '',
       project_type: process.env.PROJECT_TYPE ?? '',
+    }),
+    ...validateImplementation({
+      project_type: process.env.PROJECT_TYPE ?? '',
+      implementation_repo_url: process.env.IMPLEMENTATION_REPO_URL ?? '',
+      implementation_sub_path: process.env.IMPLEMENTATION_SUB_PATH ?? '',
+      implementation_commit_sha: process.env.IMPLEMENTATION_COMMIT_SHA ?? '',
     }),
   ]
   for (const p of problems) console.log(`::error::${p}`)

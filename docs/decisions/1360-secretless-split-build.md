@@ -85,3 +85,14 @@ Exchange is required by `pdk fetch-policy` (`build-asset-files`) and by `pdk ins
 - After A passes: replace the split `skipped` branch in `scripts/build-check.mjs` with the credential-free split path, and update the epic.
 - Report to Anypoint CLI owners that `pdk install-policy --path` requires a login even when it reads only local files.
 - Sample repo owners: refresh the committed `config.rs` in `mcp-tool-rate-limit-policy`.
+
+## Update (#1451): option A verified
+
+Option A was verified on `ubuntu-latest` with no secrets (run 48799016797, spike branch `spike/1451-split-shim`), on both split samples. A throwaway `anypoint-cli-v4` wrapper answered the two login-gated subcommands: `pdk fetch-policy` copied the locally built definition into the Exchange cache, and `pdk install-policy` exited 0. Everything else ran the real CLI, and the submitter's own `make build` ran unchanged.
+
+| Sample | `make build-asset-files` | `make build`, network on | `make build`, network removed, after clean |
+| --- | --- | --- | --- |
+| `split-dir-mcp-tool-rate-limit` | exit 0, 0 s | exit 0, 44 s | exit 0, 44 s |
+| `split-flex-secret-credential-blocker` | exit 0, 0 s | exit 0, 44 s | exit 0, 43 s |
+
+Both produced the policy `.wasm` and `target/policy-ref-name.txt`. The cold toolchain install was 85–89 s in this run. `tier1.build` now uses this path for split policies (`writeCredentialShim` in `scripts/build-check.mjs`). Option B is not needed.

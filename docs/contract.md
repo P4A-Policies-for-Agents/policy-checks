@@ -79,11 +79,15 @@ P4A starts a run with `workflow_dispatch` on `check.yml` at `main`, through the
 | `repo_url` | `https://<host>/<owner>/<repo>`. Host is `github.com`, `gitlab.com` or `bitbucket.org`. No credentials, port, query or fragment. |
 | `sub_path` | Directory of the policy inside the repository, `''` for the root. Relative, plain segments only (no `..`, no absolute paths). |
 | `project_type` | `unified`, `split`, or `''` when P4A does not know. |
+| `implementation_repo_url` | Split model only. `https://<host>/<owner>/<repo>` of the implementation repository, same rules as `repo_url`. `''` when the policy is not split or P4A does not send it. |
+| `implementation_sub_path` | Split model only. Directory of the implementation inside its repository, `''` for the root. |
+| `implementation_commit_sha` | Split model only. Full 40-character SHA of the implementation commit. Required when `implementation_repo_url` is set. |
 | `submission_id` | The P4A `policy_submissions` id, or `''` when the run has no submission. Lowercase UUID. Check issues are written only when it is set (#1358). |
 
 `validate-request` checks all of these before any code runs (`validateRequest` and `validateRepo`
-and `validateSubmission` in `scripts/request.mjs`). `sub_path`, `project_type` and
-`submission_id` default to `''` on both triggers.
+and `validateSubmission` and `validateImplementation` in `scripts/request.mjs`). `sub_path`,
+`project_type`, the three `implementation_*` inputs and `submission_id` default to `''` on both
+triggers. The `implementation_*` inputs are valid only when `project_type` is `split`.
 
 The callback origin must be one of the entries in `CALLBACK_ORIGIN_ALLOWLIST` in
 `scripts/request.mjs`. The same list is mirrored in P4A's `lib/policy-checks/config.ts`, and a
@@ -126,9 +130,25 @@ P4A worker does, and runs `make build` with a dummy group id and no credentials.
 | `pass` | `make build` exited 0. |
 | `fail` | The policy did not build: `make build` exited non-zero, a shape problem was found during prep (for example a `gcl.yaml` property named after a Rust keyword), or there is no `Makefile` or `Cargo.toml` at `sub_path`. `details.log_excerpt` carries the end of the log. |
 | `error` | The check could not run: the clone failed, the build ran longer than 12 minutes, or the toolchain or prep hit an infrastructure failure. |
-| `skipped` | Outside this check's scope: split-model policies (until #1360), or a host other than `github.com`. |
+| `skipped` | Outside this check's scope: a host other than `github.com`, or a split policy dispatched without its implementation repository. |
 
-Scope: unified-model policies only. The check runs on `github.com` repositories only for now.
+Scope: unified and split-model policies. The check runs on `github.com` repositories only for now.
+
+**Split model (#1451).** The check clones the definition at `commit_sha` and the implementation at
+`implementation_commit_sha` (one clone when both are the same repository and commit, so sibling path
+dependencies keep resolving). It then runs two builds:
+
+1. `make build` in the definition root. It must exit 0 and leave `target/definition/`.
+2. The implementation root's own `make build`, with the `Cargo.toml` `group_id` set to the dummy id.
+   Its Makefile calls two `anypoint-cli-v4 pdk` subcommands that demand an Exchange login before they
+   do any local work (`fetch-policy`, `install-policy`; see `docs/decisions/1360-secretless-split-build.md`).
+   A small shim script, written outside the submitter's tree and first on `PATH` for this step only,
+   answers them: `fetch-policy` copies the locally built `target/definition/` into
+   `~/.exchange/exchange_modules/<group>/<asset>/<version>/`, and `install-policy` exits 0. Every other
+   command runs the real CLI. No credential is involved and the build also passes with the network removed.
+
+A definition that does not build, a missing `target/definition/`, or an implementation that does not compile
+is `fail` with the log excerpt; `fail` messages say which root. Timeouts, clone failures and a missing CLI are `error`.
 
 The dummy group id is a well-formed UUID (`00000000-0000-4000-8000-000000000000`), not the nil UUID: the PDK plugin
 rejects the nil UUID, and `make build` runs `build-asset-files`, which checks the id's format (it does not look the
