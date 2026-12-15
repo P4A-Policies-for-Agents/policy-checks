@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.1.0",
+  "engine_version": "0.2.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -9,6 +9,42 @@
       "default_action": "send_back",
       "title": "Policy builds",
       "summary": "make build succeeds on the submitted commit, with no secrets available to the build."
+    },
+    {
+      "check_id": "tier0.pdk-import",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Policy imports the PDK",
+      "summary": "src/lib.rs imports from pdk::. Evaluated by P4A at submit time from the repository files; the runner never reports it."
+    },
+    {
+      "check_id": "tier0.gcl-present",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Policy definition present",
+      "summary": "definition/gcl.yaml exists and can be read, so the policy metadata is complete. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.workspace-path-deps",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Workspace path dependencies",
+      "summary": "The Cargo workspace declares no sibling path dependencies the submit-time validation cannot verify. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.asset-id-declared",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Asset id declared",
+      "summary": "A split policy declares its definition asset id, so the cross-asset-id check can run. Evaluated by P4A at submit time."
     }
   ]
 }

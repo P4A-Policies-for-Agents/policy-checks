@@ -9,12 +9,12 @@
 //
 // The results file is treated as untrusted: it is only forwarded, never
 // interpreted, and P4A validates it. A missing, oversized or unparseable file
-// is reported as an `error` result for every catalogue check, which P4A never
-// treats as a failure of the submission.
+// is reported as an `error` result for every check the runner reports (tier 1
+// and up), which P4A never treats as a failure of the submission.
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { loadCatalogue } from './run-checks.mjs'
+import { loadCatalogue, runnerChecks } from './run-checks.mjs'
 import { validateCallback } from './request.mjs'
 
 export const MAX_RESULTS_BYTES = 200 * 1024
@@ -24,7 +24,7 @@ const REQUEST_TIMEOUT_MS = 20_000
 export function errorPayload(catalogue, message) {
   return {
     engine_version: catalogue.engine_version,
-    results: catalogue.checks.map((c) => ({
+    results: runnerChecks(catalogue).map((c) => ({
       check_id: c.check_id,
       check_version: c.check_version,
       status: 'error',

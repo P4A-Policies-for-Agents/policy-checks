@@ -70,5 +70,7 @@ export function checkCatalogue(doc) {
  */
 export function checkPayload(doc) {
   if (!validatePayloadSchema(doc)) return [`schema: ${fmt(validatePayloadSchema.errors)}`]
-  return []
+  // Tier-0 checks are evaluated by P4A at submit time and never reported by a runner.
+  const tier0 = (doc.results ?? []).filter((r) => r.check_id.startsWith('tier0.')).map((r) => r.check_id)
+  return tier0.map((id) => `${id} is tier 0; runners must not report tier-0 checks`)
 }

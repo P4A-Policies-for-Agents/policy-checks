@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkPayload } from '../scripts/contract.mjs'
-import { buildPlaceholderPayload, loadCatalogue } from '../scripts/run-checks.mjs'
+import { buildPlaceholderPayload, loadCatalogue, runnerChecks } from '../scripts/run-checks.mjs'
 import {
   CALLBACK_ORIGIN_ALLOWLIST,
   callbackPathFor,
@@ -18,11 +18,12 @@ const CALLBACK = `https://p4a.up.railway.app${callbackPathFor(RUN_ID)}`
 
 const request = (over = {}) => ({ commit_sha: SHA, run_id: RUN_ID, callback_url: CALLBACK, ...over })
 
-// Schema check plus: every catalogue check appears exactly once.
+// Schema check plus: every runner check (tier 1+) appears exactly once and no tier-0 check does.
 function assertPayload(payload, catalogue = loadCatalogue()) {
   assert.deepEqual(checkPayload(payload), [])
   const ids = payload.results.map((r) => r.check_id).sort()
-  assert.deepEqual(ids, catalogue.checks.map((c) => c.check_id).sort())
+  assert.deepEqual(ids, runnerChecks(catalogue).map((c) => c.check_id).sort())
+  assert.ok(ids.every((id) => !id.startsWith('tier0.')))
 }
 
 describe('validateRequest', () => {
@@ -70,7 +71,7 @@ describe('validateRequest', () => {
 })
 
 describe('placeholder results', () => {
-  it('cover every catalogue check and satisfy the payload contract', () => {
+  it('cover every runner check and satisfy the payload contract', () => {
     const payload = buildPlaceholderPayload()
     assertPayload(payload)
     assert.ok(payload.results.every((r) => r.status === 'skipped'))
