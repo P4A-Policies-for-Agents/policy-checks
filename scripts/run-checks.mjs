@@ -1,7 +1,7 @@
 // Produces results.json for one run.
 //
-// tier1.build runs for real (scripts/build-check.mjs, #1374). Any other check
-// in the catalogue that has no implementation yet is reported as `skipped`,
+// tier1.build runs for real (scripts/build-check.mjs, #1374). Any other tier 1+
+// check in the catalogue that has no implementation yet is reported as `skipped`,
 // which P4A stores but never acts on.
 //
 // This job holds no id-token permission and no secrets; the report job (the
@@ -19,6 +19,13 @@ export function loadCatalogue() {
   return JSON.parse(readFileSync(join(root, 'checks/catalogue.json'), 'utf8'))
 }
 
+/**
+ * The checks this runner reports: tier 1 and up. Tier-0 checks are evaluated by
+ * P4A in the submit request (#1366) and stored on the same run, so a runner
+ * payload never carries them and P4A rejects one that does.
+ */
+export const runnerChecks = (catalogue) => catalogue.checks.filter((c) => c.tier >= 1)
+
 const placeholder = (c) => ({
   status: 'skipped',
   message: `${c.check_id} is not implemented in this runner yet.`,
@@ -31,7 +38,7 @@ const placeholder = (c) => ({
 export function buildPayload(outcomes = {}, catalogue = loadCatalogue()) {
   return {
     engine_version: catalogue.engine_version,
-    results: catalogue.checks.map((c) => {
+    results: runnerChecks(catalogue).map((c) => {
       const o = outcomes[c.check_id] ?? placeholder(c)
       return {
         check_id: c.check_id,
@@ -77,7 +84,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     const catalogue = loadCatalogue()
     payload = buildPayload(
       Object.fromEntries(
-        catalogue.checks.map((c) => [c.check_id, { status: 'error', message: 'The check runner crashed.' }]),
+        runnerChecks(catalogue).map((c) => [c.check_id, { status: 'error', message: 'The check runner crashed.' }]),
       ),
       catalogue,
     )

@@ -157,9 +157,14 @@ organization up, so this works without credentials).
 The full log is written to the `build-log` artifact and kept for 7 days. The excerpt is the last
 200 lines, cut to the last 4000 characters.
 
-**Other checks.** Every other catalogue check is written as `skipped`. P4A stores those results
-and never acts on them. Results are advisory: the P4A worker build stays authoritative for a
+**Other checks.** Every other runner check (tier 1 and up) is written as `skipped`. P4A stores those
+results and never acts on them. Results are advisory: the P4A worker build stays authoritative for a
 submission.
+
+**Tier 0 is not in the payload.** `tier0.*` checks are evaluated by P4A in the submit request (#1366)
+from the repository's files, and stored on the same run as the runner's results. The runner never
+reports them, so a payload that carries a `tier0.*` check is rejected. The catalogue still lists them,
+so P4A can read their severity and default action from the same pinned source.
 
 ## Check issues (#1358)
 

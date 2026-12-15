@@ -84,6 +84,11 @@ describe('check-run payload', () => {
     assert.ok(checkPayload(payload([{ ...validResult, commit_sha: 'a'.repeat(40) }])).length > 0)
   })
 
+  it('rejects a tier-0 result: P4A evaluates tier 0 at submit time, never the runner', () => {
+    const tier0 = { ...validResult, check_id: 'tier0.pdk-import', severity: 'warning' }
+    assert.ok(checkPayload(payload([tier0])).length > 0)
+  })
+
   it('rejects a check_id outside the dotted tier format', () => {
     assert.ok(checkPayload(payload([{ ...validResult, check_id: 'tier1' }])).length > 0)
   })

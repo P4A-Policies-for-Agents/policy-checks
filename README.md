@@ -29,7 +29,7 @@ Check ids are stable, dotted, and carry the tier: `tier<N>.<name>`.
 
 | Tier | Runs | Example |
 | --- | --- | --- |
-| 0 | In the P4A web request (metadata only) | not in this repo |
+| 0 | In the P4A web request, from the repository's files, at submit time | `tier0.pdk-import` (catalogue entry here, evaluated in P4A, never by the runner) |
 | 1 | On GitHub-hosted runners in this repo, no secrets | `tier1.build` |
 | 2 | Flex local-mode simulation | not built yet |
 
