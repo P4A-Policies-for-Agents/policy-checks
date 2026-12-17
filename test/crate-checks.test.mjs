@@ -26,6 +26,19 @@ function scratch() {
   return { root, logPath: join(root, 'build-log', 'build.log') }
 }
 
+// Stand-ins for the lint tools: every tool exits 0 with clean output (cargo-deny needs its summary line).
+function fakeLint() {
+  const deny = JSON.stringify({ fields: { licenses: { errors: 0 } }, type: "summary" }) + "\n";
+  return {
+    run: async (cmd, args, { logPath }) => {
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, args[0] === "deny" ? deny : "");
+      return { code: 0 };
+    },
+    capture: async () => undefined,
+  };
+}
+
 // A `cargo test` stand-in: writes `output` to the log it is given and returns `result`.
 function fakeCargo(output, result = { code: 0 }) {
   const calls = []
@@ -227,11 +240,14 @@ describe('runCrateChecks', () => {
       crateDir: fixture('unit-tests-without-local-mode'),
       env: {},
       logPath: s.logPath,
-      deps: { runCargoTest: fakeCargo(PASSING).run },
+      deps: { runCargoTest: fakeCargo(PASSING).run, lint: fakeLint() },
     })
     assert.deepEqual(Object.keys(out).sort(), [...CRATE_CHECK_IDS].sort())
     assert.equal(out['tier1.unit-tests'].status, 'pass')
     assert.equal(out['tier1.local-mode'].status, 'fail')
+    for (const id of ['tier1.fmt', 'tier1.clippy', 'tier1.deny-licenses', 'tier1.deny-advisories']) {
+      assert.equal(out[id].status, 'pass', id)
+    }
   })
 
   test('a crash inside one check becomes error for that check only', async () => {
@@ -241,6 +257,7 @@ describe('runCrateChecks', () => {
       env: {},
       logPath: s.logPath,
       deps: {
+        lint: fakeLint(),
         runCargoTest: async () => {
           throw new Error('boom')
         },

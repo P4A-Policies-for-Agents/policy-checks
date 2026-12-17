@@ -233,7 +233,16 @@ describe('check.yml', () => {
   it('runs the build with the pinned toolchain and a bounded timeout', () => {
     assert.match(text, /\n {2}RUST_TOOLCHAIN: 1\.98\.1\n/)
     assert.match(text, /\n {2}CARGO_ANYPOINT_VERSION: 1\.8\.0\n/)
-    assert.match(job('build'), /timeout-minutes: 25/)
+    assert.match(job('build'), /timeout-minutes: 60/)
+  })
+
+  it('pins cargo-deny and installs rustfmt and clippy with the toolchain (#1376)', () => {
+    assert.match(text, /\n {2}CARGO_DENY_VERSION: 0\.21\.0\n/)
+    for (const name of ['tools', 'build']) {
+      assert.match(job(name), /--component rustfmt --component clippy/, `${name} installs the components`)
+      assert.match(job(name), /cargo install cargo-deny --version "\$CARGO_DENY_VERSION" --locked/, `${name} installs cargo-deny`)
+      assert.match(job(name), /~\/\.cargo\/bin\/cargo-deny/, `${name} caches cargo-deny`)
+    }
   })
 
   it('reports even after a failed build, but not after a bad request', () => {
