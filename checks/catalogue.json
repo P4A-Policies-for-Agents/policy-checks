@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.2.0",
+  "engine_version": "0.3.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -9,6 +9,24 @@
       "default_action": "send_back",
       "title": "Policy builds",
       "summary": "make build succeeds on the submitted commit, with no secrets available to the build."
+    },
+    {
+      "check_id": "tier1.unit-tests",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Unit tests pass",
+      "summary": "cargo test passes for the policy crate at the submitted commit. No unit tests is skipped with a warning. Docker integration tests are not run."
+    },
+    {
+      "check_id": "tier1.local-mode",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Local mode is tested",
+      "summary": "When unit tests use pdk-unit UnitTestBuilder, at least one test calls .local_mode(), so the policy is tested without a control-plane connection."
     },
     {
       "check_id": "tier0.pdk-import",
