@@ -14,13 +14,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { clipMessage, logExcerpt, runLogged } from './build-check.mjs'
+import { LINT_CHECK_IDS, runLintChecks } from './lint-checks.mjs'
 
 export const TEST_TIMEOUT_MS = 10 * 60 * 1000
 export const MAX_NAMED_FAILURES = 20
 export const MAX_LOCATIONS = 50
 
 /** Every check this module reports. The runner fills these in when tier1.build passes. */
-export const CRATE_CHECK_IDS = ['tier1.unit-tests', 'tier1.local-mode']
+export const CRATE_CHECK_IDS = [...LINT_CHECK_IDS, 'tier1.unit-tests', 'tier1.local-mode']
 
 export const NO_UNIT_TESTS_MESSAGE =
   'warning: no unit tests were found in src/ or tests/. Add unit tests with pdk-unit. ' +
@@ -184,10 +185,14 @@ async function guard(checkId, fn) {
  * its own failure to `error`.
  *
  * input: { crateDir, env, logPath }  logPath is the build log; per-check logs go next to it.
- * deps:  { runCargoTest? } for tests.
+ * deps:  { runCargoTest?, lint? } for tests. lint is passed to runLintChecks.
  */
 export async function runCrateChecks({ crateDir, env, logPath, deps = {} }) {
   const logDir = dirname(logPath)
+  mkdirSync(logDir, { recursive: true })
+  const lint = await runLintChecks({ crateDir, env, logDir, deps: deps.lint }).catch((err) =>
+    Object.fromEntries(LINT_CHECK_IDS.map((id) => [id, errored(`${id} could not run: ${err?.message ?? err}`)])),
+  )
   const unitTests = await guard('tier1.unit-tests', () =>
     runUnitTestCheck({
       crateDir,
@@ -197,5 +202,5 @@ export async function runCrateChecks({ crateDir, env, logPath, deps = {} }) {
     }),
   )
   const localMode = await guard('tier1.local-mode', async () => localModeOutcome(readRustSources(crateDir)))
-  return { 'tier1.unit-tests': unitTests, 'tier1.local-mode': localMode }
+  return { ...lint, 'tier1.unit-tests': unitTests, 'tier1.local-mode': localMode }
 }

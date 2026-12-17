@@ -157,10 +157,55 @@ organization up, so this works without credentials).
 The full log is written to the `build-log` artifact and kept for 7 days. The excerpt is the last
 200 lines, cut to the last 4000 characters.
 
-**Crate checks (#1377).** After `tier1.build` passes, the runner runs the crate checks on the same
-checkout, before it is removed. They run only when the build passed; otherwise they are `skipped` with
-"Not run, because tier1.build did not pass." The unified policy is checked at its root; the split
-model is checked at the implementation root (the crate that holds `Cargo.toml`).
+**Crate checks (#1376, #1377).** After `tier1.build` passes, the runner runs six crate checks on the
+same checkout, before it is removed: `tier1.fmt`, `tier1.clippy`, `tier1.deny-licenses`,
+`tier1.deny-advisories`, `tier1.unit-tests` and `tier1.local-mode`. They run only when the build
+passed; otherwise they are `skipped` with "Not run, because tier1.build did not pass." The unified
+policy is checked at its root; the split model is checked at the implementation root (the crate that
+holds `Cargo.toml`). Each check writes its own log next to the build log (`tier1-<check>.log`), runs
+with the same allowlisted environment as the build, and needs no secrets. A crash in one check is
+`error` for that check only.
+
+Tool versions are pinned in `.github/workflows/check.yml`: the Rust toolchain (which carries `rustfmt`
+and `clippy`) and `cargo-deny`.
+
+**`tier1.fmt` (#1376).** Runs `cargo fmt --check`. Generated code under `src/generated/` is not
+checked.
+
+| Status | When |
+| --- | --- |
+| `pass` | No formatting difference, or the only differences are in `src/generated/`. |
+| `fail` | `rustfmt` would change a file the author wrote. The message names the files (up to 20) and the fix. `details.locations` has one entry per hunk. |
+| `error` | `rustfmt` did not report diffs and did not exit cleanly (for example a parse error), the timeout (5 minutes), or a spawn failure. Never `fail`. |
+
+**`tier1.clippy` (#1376).** Runs `cargo clippy --target wasm32-wasip1`, the target the build uses. Any
+warning counts, because clippy exits 0 with warnings. Warnings in `src/generated/` are ignored.
+
+| Status | When |
+| --- | --- |
+| `pass` | No warning outside `src/generated/`. |
+| `fail` | At least one warning (the message shows the first three and the count, `details.locations` lists them), or the crate does not compile under clippy. |
+| `error` | clippy produced neither warnings nor a compile error and exited non-zero, the timeout (10 minutes), or a spawn failure. Never `fail`. |
+
+**`tier1.deny-licenses` and `tier1.deny-advisories` (#1376).** Run `cargo deny check licenses` and
+`cargo deny check advisories` with the configuration in `checks/deny.toml`, so a submitted policy needs
+no `deny.toml` of its own. They are two check ids, so a licence problem and an advisory problem are
+reported and triaged separately.
+
+The licence allow-list is permissive licences only (see `checks/deny.toml`). The licence check skips
+two groups of crates, because the allow-list cannot apply to them: the crates the policy itself
+defines (most policy crates declare no `license` field) and the PDK family (`pdk`, `pdk-*`), which
+MuleSoft ships under its own licence file. Licence warnings are not reported. cargo-deny raises one
+for every allow-list entry the dependency tree does not use.
+
+| Check | Status | When |
+| --- | --- | --- |
+| `tier1.deny-licenses` | `pass` | Every other dependency licence is on the allow-list. |
+| `tier1.deny-licenses` | `fail` | A dependency has a licence that is not allowed, or no licence. The message names the crates (up to 20). |
+| `tier1.deny-advisories` | `pass` | No RustSec advisory applies to the dependency tree. |
+| `tier1.deny-advisories` | `fail` | A vulnerability or unsound advisory applies. The message names the crates and advisory ids. |
+| `tier1.deny-advisories` | `warn` | Only unmaintained or yanked crates. cargo-deny reports an unmaintained crate as an error, so this is mapped by advisory type, not by severity. |
+| both | `error` | cargo-deny produced no result: it needs `Cargo.lock` and, for advisories, the network to fetch the advisory database. A timeout (5 minutes each) or a spawn failure is also `error`. Never `fail`. |
 
 **`tier1.unit-tests` (#1377).** Runs `cargo test` for the crate. Docker integration tests (files under
 `tests/` that use `pdk_test`) are excluded; they are out of scope until #1379.

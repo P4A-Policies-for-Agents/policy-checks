@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.3.0",
+  "engine_version": "0.4.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -27,6 +27,42 @@
       "default_action": "warn",
       "title": "Local mode is tested",
       "summary": "When unit tests use pdk-unit UnitTestBuilder, at least one test calls .local_mode(), so the policy is tested without a control-plane connection."
+    },
+    {
+      "check_id": "tier1.fmt",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Code is formatted",
+      "summary": "cargo fmt --check passes for the policy crate at the submitted commit. Generated code in src/generated/ is not checked."
+    },
+    {
+      "check_id": "tier1.clippy",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Clippy is clean",
+      "summary": "cargo clippy reports no warnings for the policy crate at the submitted commit, built for wasm32-wasip1."
+    },
+    {
+      "check_id": "tier1.deny-licenses",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Dependency licences are allowed",
+      "summary": "Every dependency licence is on the allow-list in checks/deny.toml (cargo-deny). The policy own crates and the PDK crates are not checked."
+    },
+    {
+      "check_id": "tier1.deny-advisories",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "No known vulnerable dependencies",
+      "summary": "cargo-deny finds no RustSec vulnerability or unsound advisory in the dependency tree. Unmaintained or yanked crates are a warning."
     },
     {
       "check_id": "tier0.pdk-import",

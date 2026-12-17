@@ -29,14 +29,14 @@ describe('catalogue', () => {
 
   it('rejects a new check that defaults to send_back', () => {
     const doc = loadCatalogue()
-    doc.checks.push({ ...doc.checks[0], check_id: 'tier1.fmt', default_action: 'send_back' })
+    doc.checks.push({ ...doc.checks[0], check_id: 'tier1.example-check', default_action: 'send_back' })
     const problems = checkCatalogue(doc)
-    assert.ok(problems.some((p) => p.includes('tier1.fmt defaults to send_back')))
+    assert.ok(problems.some((p) => p.includes('tier1.example-check defaults to send_back')))
   })
 
   it('accepts a new check that ships as warn', () => {
     const doc = loadCatalogue()
-    doc.checks.push({ ...doc.checks[0], check_id: 'tier1.fmt', default_action: 'warn' })
+    doc.checks.push({ ...doc.checks[0], check_id: 'tier1.example-check', default_action: 'warn' })
     assert.deepEqual(checkCatalogue(doc), [])
   })
 

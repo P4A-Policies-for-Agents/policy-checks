@@ -1,0 +1,32 @@
+# cargo-deny configuration for the policy-checks licence and advisory checks
+# (tier1.deny-licenses and tier1.deny-advisories, #1376). The runner passes it
+# with --config, so a submitted policy does not need a deny.toml of its own.
+#
+# Licences: only the permissive licences below are allowed. Any other licence,
+# including copyleft (GPL, AGPL, LGPL) and crates with no licence, is an error.
+# The check skips the policy's own crates and the PDK family (pdk, pdk-*), which
+# MuleSoft ships under its own licence file. See scripts/lint-checks.mjs.
+#
+# Advisories: RustSec vulnerability and unsound advisories are errors.
+# Unmaintained and yanked crates are warnings.
+
+[licenses]
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+]
+
+[advisories]
+unmaintained = "all"
+yanked = "warn"
+ignore = []

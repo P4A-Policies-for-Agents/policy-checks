@@ -6,8 +6,8 @@ name: policy-checks
 # App (#1373), or run manually. Four jobs, split on purpose:
 #
 #   validate-request  checks the inputs and the callback URL allowlist.
-#   tools             installs the pinned toolchain tools (cargo-anypoint, the
-#                     Anypoint CLI and the PDK plugin) and saves them to the
+#   tools             installs the pinned toolchain tools (cargo-anypoint,
+#                     cargo-deny, the Anypoint CLI and the PDK plugin) and saves them to the
 #                     Actions cache on a miss (#1414). Trusted code only: no
 #                     checkout, no inputs, no id-token. It is the only job that
 #                     writes the cache.
@@ -129,10 +129,12 @@ permissions:
 # Toolchain pins for the PDK build. Keep in step with the P4A worker image
 # (Dockerfile.worker): Rust and cargo-anypoint are the same versions. The tool
 # cache keys (tools and build jobs) embed these pins; bump the policy-checks-tools-vN
-# prefix in both jobs to force a cold install.
+# prefix in both jobs to force a cold install. cargo-deny (#1376) is pinned here
+# too; rustfmt and clippy come with the pinned Rust toolchain.
 env:
   RUST_TOOLCHAIN: 1.98.1
   CARGO_ANYPOINT_VERSION: 1.8.0
+  CARGO_DENY_VERSION: 0.21.0
   ANYPOINT_CLI_VERSION: 1.6.14
   ANYPOINT_PDK_PLUGIN_VERSION: 1.11.1
 
@@ -163,18 +165,19 @@ jobs:
     needs: validate-request
     if: ${{ needs.validate-request.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - name: Restore cargo-anypoint from the cache
+      - name: Restore cargo-anypoint and cargo-deny from the cache
         id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/cargo-anypoint
+            ~/.cargo/bin/cargo-deny
             ~/.cargo/registry/src/*/cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
-          key: policy-checks-tools-v2-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          key: policy-checks-tools-v3-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
       - name: Restore the Anypoint CLI and PDK plugin from the cache
         id: anypoint-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -186,11 +189,13 @@ jobs:
       - name: Install the Rust toolchain for cargo-anypoint
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-wasip1
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --target wasm32-wasip1
           echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
-      - name: Install cargo-anypoint
+      - name: Install cargo-anypoint and cargo-deny
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
+        run: |
+          cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
+          cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
       - name: Install the Anypoint CLI and PDK plugin
         if: steps.anypoint-cache.outputs.cache-hit != 'true'
         run: |
@@ -202,8 +207,9 @@ jobs:
         with:
           path: |
             ~/.cargo/bin/cargo-anypoint
+            ~/.cargo/bin/cargo-deny
             ~/.cargo/registry/src/*/cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
-          key: policy-checks-tools-v2-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          key: policy-checks-tools-v3-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
       - name: Save the Anypoint CLI and PDK plugin to the cache
         if: steps.anypoint-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -219,7 +225,9 @@ jobs:
     # install here, so it never blocks a check. Only the tools job saves to the cache.
     if: ${{ always() && needs.validate-request.result == 'success' && needs.tools.result != 'cancelled' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Worst case: a cold tool install, the build (12), fmt (5), clippy (10),
+    # cargo-deny (5 + 5) and unit tests (10), each bounded by its own timeout.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -233,8 +241,9 @@ jobs:
         with:
           path: |
             ~/.cargo/bin/cargo-anypoint
+            ~/.cargo/bin/cargo-deny
             ~/.cargo/registry/src/*/cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
-          key: policy-checks-tools-v2-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}
+          key: policy-checks-tools-v3-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-cargo-anypoint-${{ env.CARGO_ANYPOINT_VERSION }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
       - name: Restore the Anypoint CLI and PDK plugin from the cache
         id: anypoint-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -245,11 +254,13 @@ jobs:
           key: policy-checks-tools-v1-ubuntu-rust-${{ env.RUST_TOOLCHAIN }}-anypoint-cli-${{ env.ANYPOINT_CLI_VERSION }}-pdk-${{ env.ANYPOINT_PDK_PLUGIN_VERSION }}
       - name: Install the Rust toolchain for PDK builds
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-wasip1
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --target wasm32-wasip1
           echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
-      - name: Install cargo-anypoint on a cache miss
+      - name: Install cargo-anypoint and cargo-deny on a cache miss
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
+        run: |
+          cargo install cargo-anypoint --version "$CARGO_ANYPOINT_VERSION" --locked
+          cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
       - name: Install the Anypoint CLI and PDK plugin on a cache miss
         if: steps.anypoint-cache.outputs.cache-hit != 'true'
         run: |
