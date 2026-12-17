@@ -267,6 +267,19 @@ export function findOnPath(name, pathVar = process.env.PATH ?? '') {
   return undefined
 }
 
+/**
+ * Post-build hook (#1377): the crate checks run on the built checkout while it still
+ * exists. A hook failure is logged and never fails the build check.
+ */
+async function notifyBuilt(opts, ctx) {
+  if (!opts.onBuilt) return
+  try {
+    await opts.onBuilt({ ...ctx, logPath: opts.logPath })
+  } catch (err) {
+    appendFileSync(opts.logPath, `post-build checks error: ${err?.message ?? err}\n`)
+  }
+}
+
 const skipped = (message) => ({ status: 'skipped', message })
 const errored = (message) => ({ status: 'error', message: clipMessage(message) })
 
@@ -274,7 +287,8 @@ const errored = (message) => ({ status: 'error', message: clipMessage(message) }
  * Run the build check. Never throws: every outcome maps to a result.
  *
  * input: { commitSha, repoUrl, subPath, projectType }
- * opts:  { logPath, workRoot?, env?, deps?, buildTimeoutMs? }
+ * opts:  { logPath, workRoot?, env?, deps?, buildTimeoutMs?, onBuilt? }
+ *         onBuilt({ crateDir, env, logPath }) runs after a passing build (#1377).
  */
 export async function runBuildCheck(input, opts) {
   const { logPath } = opts
@@ -346,7 +360,10 @@ async function runBuildCheckInner(input, opts) {
       return errored(`make build did not finish within ${Math.round(buildTimeoutMs / 60000)} minutes.`)
     }
     if (r.spawnError) return errored(`Could not run make: ${r.spawnError}`)
-    if (r.code === 0) return { status: 'pass', message: 'make build succeeded.' }
+    if (r.code === 0) {
+      await notifyBuilt(opts, { crateDir: policyDir, env })
+      return { status: 'pass', message: 'make build succeeded.' }
+    }
     return {
       status: 'fail',
       message: `make build failed (exit ${r.code}).`,
@@ -468,6 +485,7 @@ async function runSplitBuild(input, opts, deps) {
     }
     const implStep = await runStep('implementation', implDir, env, 'build', buildTimeoutMs)
     if (implStep.result) return implStep.result
+    await notifyBuilt(opts, { crateDir: implDir, env })
     return { status: 'pass', message: 'make build succeeded for the definition and the implementation.' }
   } finally {
     rmSync(workRoot, { recursive: true, force: true })

@@ -157,9 +157,29 @@ organization up, so this works without credentials).
 The full log is written to the `build-log` artifact and kept for 7 days. The excerpt is the last
 200 lines, cut to the last 4000 characters.
 
-**Other checks.** Every other runner check (tier 1 and up) is written as `skipped`. P4A stores those
-results and never acts on them. Results are advisory: the P4A worker build stays authoritative for a
-submission.
+**Crate checks (#1377).** After `tier1.build` passes, the runner runs the crate checks on the same
+checkout, before it is removed. They run only when the build passed; otherwise they are `skipped` with
+"Not run, because tier1.build did not pass." The unified policy is checked at its root; the split
+model is checked at the implementation root (the crate that holds `Cargo.toml`).
+
+**`tier1.unit-tests` (#1377).** Runs `cargo test` for the crate. Docker integration tests (files under
+`tests/` that use `pdk_test`) are excluded; they are out of scope until #1379.
+
+| Status | When |
+| --- | --- |
+| `pass` | `cargo test` exited 0 and at least one test ran. The message gives the count. |
+| `fail` | A test failed, or the crate does not compile. `details.log_excerpt` carries the end of the log. Failing test names are in the message (up to 20). |
+| `skipped` | No `#[test]` in `src/` or `tests/`, so the message is the warning to add unit tests. Also `skipped` when the run had no tests to execute. |
+| `error` | The run could not complete: the timeout (10 minutes) or a spawn failure. Never `fail`. |
+
+**`tier1.local-mode` (#1377).** If the crate uses `pdk_unit::UnitTestBuilder`, at least one call to
+`.local_mode()` must appear in the crate. Without it, pdk-unit fakes Anypoint data, so the tests do not
+exercise the policy without a control plane. `fail` lists the `UnitTestBuilder` call sites in
+`details.locations`. A crate that does not use `UnitTestBuilder` is `skipped`. Comments are ignored by the
+scan.
+
+**Other checks.** Every other runner check is written as `skipped`. P4A stores those results and never
+acts on them. Results are advisory: the P4A worker build stays authoritative for a submission.
 
 **Tier 0 is not in the payload.** `tier0.*` checks are evaluated by P4A in the submit request (#1366)
 from the repository's files, and stored on the same run as the runner's results. The runner never

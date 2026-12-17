@@ -1,7 +1,8 @@
 // Produces results.json for one run.
 //
-// tier1.build runs for real (scripts/build-check.mjs, #1374). Any other tier 1+
-// check in the catalogue that has no implementation yet is reported as `skipped`,
+// tier1.build runs for real (scripts/build-check.mjs, #1374). The crate checks
+// (scripts/crate-checks.mjs) run on the same checkout once it builds. Any other
+// tier 1+ check in the catalogue that has no implementation yet is reported as `skipped`,
 // which P4A stores but never acts on.
 //
 // This job holds no id-token permission and no secrets; the report job (the
@@ -59,6 +60,9 @@ export async function runChecks(env = process.env) {
   // Imported here so that loading this module (report.mjs does, in a job
   // with no node_modules) never pulls in the build check's dependencies.
   const { runBuildCheck } = await import('./build-check.mjs')
+  const { CRATE_CHECK_IDS, runCrateChecks } = await import('./crate-checks.mjs')
+  // Crate checks need a built checkout. Without one they are skipped, not run.
+  let crateOutcomes
   const build = await runBuildCheck(
     {
       commitSha: env.COMMIT_SHA,
@@ -69,9 +73,23 @@ export async function runChecks(env = process.env) {
       implementationSubPath: env.IMPLEMENTATION_SUB_PATH ?? '',
       implementationCommitSha: env.IMPLEMENTATION_COMMIT_SHA ?? '',
     },
-    { logPath: env.BUILD_LOG_PATH ?? 'build-log/build.log', workRoot: env.RUNNER_TEMP },
+    {
+      logPath: env.BUILD_LOG_PATH ?? 'build-log/build.log',
+      workRoot: env.RUNNER_TEMP,
+      onBuilt: async (ctx) => {
+        try {
+          crateOutcomes = await runCrateChecks(ctx)
+        } catch (err) {
+          crateOutcomes = Object.fromEntries(
+            CRATE_CHECK_IDS.map((id) => [id, { status: 'error', message: `The check runner crashed: ${err?.message ?? err}` }]),
+          )
+        }
+      },
+    },
   )
-  return buildPayload({ 'tier1.build': build })
+  const notRun = { status: 'skipped', message: 'Not run, because tier1.build did not pass.' }
+  const others = crateOutcomes ?? Object.fromEntries(CRATE_CHECK_IDS.map((id) => [id, notRun]))
+  return buildPayload({ 'tier1.build': build, ...others })
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
