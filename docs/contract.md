@@ -270,8 +270,33 @@ ephemeral runner, and it has no secrets. The job's logs are kept for 7 days when
 | `skipped` | No top-level `tests/*.rs` file uses `pdk_test`, or `tier1.build` did not pass. |
 | `error` | Docker, the registration or the image could not complete (including a pull failure or no daemon), `cargo test` ran no tests, or the run timed out (registration 5 minutes, tests 20 minutes). Never `fail`. |
 
+**`tier2.flex-simulation` (#1380).** Starts the built policy in a Flex Gateway container in local mode and
+sends it a short request sequence: a plain `GET /`, a `POST /` with a JSON body, and an MCP `tools/list`
+`POST /`. It runs in the same Docker job as `tier1.docker-integration`, after those tests, so it has the
+same isolation: `contents: read` only and no secrets. The gateway container gets no environment variables.
+It mounts only the two `gcl.yaml` files that `make build` installed (definition and implementation, with
+the WASM embedded in the implementation) and a generated `ApiInstance`, read-only. The registration is the
+same disconnected `flexctl` registration the integration tests use, made into a temporary directory that is
+removed when the check ends. The upstream is a mock HTTP server on the runner that answers 200 to every
+request, so no real backend is involved.
+
+The policy's configuration is derived from its definition. Every property that is required, or has a
+default, gets a value: its default, else the first enum value, else a placeholder that satisfies its type,
+`minLength`, `minimum` and `minItems`. A definition that needs a `format: service` reference (an outbound
+call to a real service) cannot be simulated, and the check is `skipped`. This check proves the policy loads
+and its configuration is accepted. It does not judge what the policy does with the traffic, and it does not
+measure performance. The gateway's log is kept for 7 days when the result is not a pass.
+
+| Status | When |
+| --- | --- |
+| `pass` | Flex added the listener, logged no error for the policy or its configuration, and answered every simulated request. The message gives the statuses and how many requests the mock upstream saw. |
+| `fail` | The gateway rejected the configuration (its message is quoted), could not load the WASM or refused the policy, logged another agent error, trapped on a request, or did not answer a request. `details.log_excerpt` carries the lines. |
+| `skipped` | The build installed no policy, the definition needs a service reference, or `tier1.build` did not pass. |
+| `error` | Docker, the registration or the image could not complete, the container stopped on its own, or the listener did not come up within 2 minutes. Never `fail`. |
+
 The Docker job's result is folded into the build job's results before the issues and report jobs run
-(`scripts/merge-results.mjs`). A missing Docker result is an `error`, never a skip or a pass.
+(`scripts/merge-results.mjs`). It carries both Docker-job checks, and each is merged independently. A
+missing Docker result is an `error`, never a skip or a pass.
 
 **Other checks.** Every other runner check is written as `skipped`. P4A stores those results and never
 acts on them. Results are advisory: the P4A worker build stays authoritative for a submission.

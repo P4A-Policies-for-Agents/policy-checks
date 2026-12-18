@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.7.0",
+  "engine_version": "0.8.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -36,6 +36,15 @@
       "default_action": "warn",
       "title": "Docker integration tests pass",
       "summary": "The policy's pdk-test integration tests pass against a Flex Gateway container. The job makes its own disconnected Flex registration from a pinned image, so no secrets are used. A policy with no integration tests is skipped."
+    },
+    {
+      "check_id": "tier2.flex-simulation",
+      "tier": 2,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Loads in Flex Gateway",
+      "summary": "The built policy loads in a Flex Gateway container (local mode) with a configuration derived from its schema, and the gateway answers a short request sequence sent to a mock upstream. A load failure or a rejected configuration fails, with the gateway's message. No secrets are used."
     },
     {
       "check_id": "tier1.fmt",

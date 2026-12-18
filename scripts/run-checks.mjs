@@ -28,11 +28,12 @@ export function loadCatalogue() {
 export const runnerChecks = (catalogue) => catalogue.checks.filter((c) => c.tier >= 1)
 
 /**
- * Checks that run in their own job (docker-integration, #1379), so the build job
- * writes them as skipped and the merge (scripts/merge-results.mjs) replaces them.
+ * Checks that run in their own job (docker-integration: the pdk-test integration tests, #1379,
+ * and the Flex simulation, #1380), so the build job writes them as skipped and the merge
+ * (scripts/merge-results.mjs) replaces them.
  */
-export const DOCKER_CHECK_IDS = Object.freeze(['tier1.docker-integration'])
-const RUNS_ELSEWHERE = { status: 'skipped', message: 'Runs in the docker-integration job (#1379).' }
+export const DOCKER_CHECK_IDS = Object.freeze(['tier1.docker-integration', 'tier2.flex-simulation'])
+const RUNS_ELSEWHERE = { status: 'skipped', message: 'Runs in the docker-integration job (#1379, #1380).' }
 
 const placeholder = (c) => ({
   status: 'skipped',
