@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.6.0",
+  "engine_version": "0.7.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -126,6 +126,114 @@
       "default_action": "warn",
       "title": "Asset id declared",
       "summary": "A split policy declares its definition asset id, so the cross-asset-id check can run. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.source-ref-tag",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "warn",
+      "title": "Source ref is a tag at the submitted commit",
+      "summary": "An explicit source ref names a tag, and the tag points at the submitted commit. A branch warns; a missing tag or a tag at another commit fails. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.gcl-description-length",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "warn",
+      "title": "gcl.yaml description fits Exchange",
+      "summary": "The description label in gcl.yaml is at most 256 characters, the limit Exchange enforces at publish time. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.gcl-visibleon-dataweave",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "warn",
+      "title": "gcl.yaml has no @visibleOn on a DataWeave property",
+      "summary": "No property in gcl.yaml combines @visibleOn with format: dataweave, which makes the gateway fail to configure the policy. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.version-consistency",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Definition and implementation versions agree",
+      "summary": "For a split policy, the definition exchange.json version, the implementation Cargo.toml [package] version and its definition_asset_id version are equal. A mismatch warns. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.build-contract",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "warn",
+      "title": "Split implementation follows the build contract",
+      "summary": "The implementation Cargo.toml declares definition_asset_id as a { name, version } table, the Makefile installs cargo-anypoint 1.8.0 or later, and the Makefile fetches the definition by GAV. The first two fail; a missing GAV fetch warns. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.rust-version",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Cargo.toml declares rust-version",
+      "summary": "The policy Cargo.toml sets rust-version under [package], or inherits it from the workspace. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.source-unwrap",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "No unwrap() or expect() in policy code",
+      "summary": "The policy source has no unwrap() or expect() call outside test code. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.source-unsafe",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "warn",
+      "title": "No undocumented unsafe code",
+      "summary": "Every unsafe block, function or impl in the policy source has a comment on the same line or the line above explaining why it is sound. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.source-secrets",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "blocker",
+      "default_action": "warn",
+      "title": "No hard-coded credentials",
+      "summary": "The policy source has no token-shaped strings or secret-named assignments. The value is never shown. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.source-template",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "No template leftovers",
+      "summary": "The policy source has no placeholders left over from the starter template, such as {{project-name}}, CHANGE_ME, todo!() or unimplemented!(). Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.source-scan",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Source scan covered every file",
+      "summary": "The scan read every Rust and Cargo.toml file within its file-count and size cap. If it could not, the other source checks did not see all the code. Evaluated by P4A at submit time."
+    },
+    {
+      "check_id": "tier0.docs-skeleton",
+      "tier": 0,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Documentation skeleton",
+      "summary": "The policy has a README with more than a title, and the Configuration, Examples and FAQ documentation tabs are filled in. Docs are optional, so this only warns and never blocks. Evaluated by P4A at submit time."
     }
   ]
 }
