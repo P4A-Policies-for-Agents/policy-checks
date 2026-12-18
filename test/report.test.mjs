@@ -342,9 +342,25 @@ describe('check issues (#1358)', () => {
   })
 
   it('report waits for the issues job and prefers the linked results', () => {
-    assert.match(job('report'), /needs: \[validate-request, build, issues\]/)
+    assert.match(job('report'), /needs: \[validate-request, build, docker-integration, issues\]/)
     assert.match(job('report'), /name: results-linked/)
     assert.match(job('report'), /linked\/results\.json/)
+  })
+
+  it('the Docker results are folded in before issues and report read the results (#1379)', () => {
+    assert.match(job('docker-integration'), /needs: \[validate-request, tools\]/)
+    assert.match(job('docker-integration'), /timeout-minutes: 60/)
+    assert.match(job('docker-integration'), /contents: read/)
+    const dockerJob = job('docker-integration').replace(/^\s*#.*$/gm, '')
+    assert.doesNotMatch(dockerJob, /id-token|secrets\.|issues: write/)
+    assert.match(job('docker-integration'), /name: results-docker/)
+    for (const name of ['issues', 'report']) {
+      assert.match(job(name), /name: results-docker/, name)
+      assert.match(job(name), /node scripts\/merge-results\.mjs artifact\/results\.json docker\/results\.json/, name)
+    }
+    const issues = job('issues')
+    assert.ok(issues.indexOf('merge-results.mjs') < issues.indexOf('check-issues.mjs'), 'merge before check-issues')
+    assert.doesNotMatch(job('build'), /name: results-docker/)
   })
 
   it('the close workflow is dispatch-only, closes with the job token, and runs no submitted code', () => {

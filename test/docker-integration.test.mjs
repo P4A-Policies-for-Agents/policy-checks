@@ -1,0 +1,230 @@
+import { describe, it, beforeEach, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  DOCKER_CHECK_IDS,
+  FLEX_REGISTRATION_IMAGE,
+  buildDockerPayload,
+  integrationTargets,
+  registrationArgs,
+  runDockerIntegrationCheck,
+} from '../scripts/docker-integration.mjs'
+import { loadCatalogue } from '../scripts/run-checks.mjs'
+
+const PASSING_TESTS = `running 3 tests
+test allows_request_when_sla_score_is_healthy ... ok
+test blocks_request_when_sla_score_is_below_block_threshold ... ok
+test allows_request_with_a_warning_when_sla_score_is_below_warn_threshold ... ok
+
+test result: ok. 3 passed; 0 failed
+`
+
+const FAILING_TESTS = `running 2 tests
+test allows_request_when_sla_score_is_healthy ... ok
+test blocks_request_when_sla_score_is_below_block_threshold ... FAILED
+
+failures:
+
+test result: FAILED. 1 passed; 1 failed
+`
+
+describe('integrationTargets', () => {
+  it('lists top-level tests/*.rs files that use pdk_test, by file stem', () => {
+    const sources = [
+      { path: 'tests/requests.rs', text: 'use pdk_test::pdk_test;\n#[pdk_test]\nasync fn t() {}' },
+      { path: 'tests/hyphen.rs', text: 'use pdk-test::pdk_test;' },
+      { path: 'tests/unit.rs', text: '#[test]\nfn plain() {}' },
+      { path: 'tests/nested/deep.rs', text: 'use pdk_test::pdk_test;' },
+      { path: 'src/lib.rs', text: 'use pdk_test::pdk_test;' },
+    ]
+    assert.deepEqual(integrationTargets(sources), ['requests', 'hyphen'])
+  })
+
+  it('ignores a mention that only appears in a comment', () => {
+    const sources = [{ path: 'tests/notes.rs', text: '// pdk_test is used by requests.rs\n#[test] fn t() {}' }]
+    assert.deepEqual(integrationTargets(sources), [])
+  })
+})
+
+describe('registrationArgs', () => {
+  it('runs flexctl in disconnected mode from the digest-pinned image, writing into the mounted dir', () => {
+    const args = registrationArgs('/work/tests/config')
+    assert.equal(args[0], 'run')
+    assert.ok(args.includes('--rm'))
+    assert.equal(args[args.indexOf('--entrypoint') + 1], 'flexctl')
+    assert.equal(args[args.indexOf('-v') + 1], '/work/tests/config:/registration')
+    assert.ok(args.includes(FLEX_REGISTRATION_IMAGE))
+    assert.equal(args[args.indexOf('--mode') + 1], 'disconnected')
+    assert.ok(args.includes('--output-directory=/registration'))
+  })
+
+  it('pins the image by digest at flex-gateway 1.13.0 or later', () => {
+    assert.match(FLEX_REGISTRATION_IMAGE, /^mulesoft\/flex-gateway:1\.13\.0@sha256:[0-9a-f]{64}$/)
+  })
+})
+
+describe('runDockerIntegrationCheck', () => {
+  let root
+  let crateDir
+  let logDir
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'docker-integration-'))
+    crateDir = join(root, 'crate')
+    logDir = join(root, 'logs')
+    mkdirSync(join(crateDir, 'tests'), { recursive: true })
+    writeFileSync(join(crateDir, 'tests', 'requests.rs'), 'use pdk_test::pdk_test;\n')
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  /**
+   * A fake for runLogged. The docker call writes the registration into the mounted
+   * directory, as flexctl does. The cargo call writes `output` to its log, as cargo does.
+   */
+  function fakeRun({ docker = { code: 0 }, cargo = { code: 0 }, output = PASSING_TESTS, writeRegistration = true } = {}) {
+    const calls = []
+    const run = async (cmd, args, opts) => {
+      calls.push({ cmd, args, opts })
+      if (cmd === 'docker') {
+        if (docker.code === 0 && writeRegistration) {
+          const mount = args[args.indexOf('-v') + 1].split(':')[0]
+          writeFileSync(join(mount, 'registration.yaml'), 'name: fake-registration\n')
+        }
+        return { code: docker.code, timedOut: !!docker.timedOut, spawnError: docker.spawnError }
+      }
+      writeFileSync(opts.logPath, output)
+      return { code: cargo.code, timedOut: !!cargo.timedOut, spawnError: cargo.spawnError }
+    }
+    return { run, calls }
+  }
+
+  const check = (run) => runDockerIntegrationCheck({ crateDir, env: {}, logDir, run })
+  const registration = () => join(crateDir, 'tests', 'config', 'registration.yaml')
+
+  it('skips without running anything when no top-level test uses pdk_test', async () => {
+    rmSync(join(crateDir, 'tests', 'requests.rs'))
+    writeFileSync(join(crateDir, 'tests', 'unit.rs'), '#[test] fn t() {}\n')
+    const { run, calls } = fakeRun()
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'skipped')
+    assert.equal(calls.length, 0)
+  })
+
+  it('passes when cargo runs the integration tests and they all pass, then removes the registration', async () => {
+    const { run, calls } = fakeRun()
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'pass')
+    assert.equal(outcome.message, '3 PDK integration tests passed against Flex.')
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].cmd, 'cargo')
+    assert.deepEqual(calls[1].args, ['test', '--test', 'requests'])
+    assert.equal(existsSync(registration()), false)
+  })
+
+  it('fails and names the failed tests when an integration test fails', async () => {
+    const { run } = fakeRun({ cargo: { code: 101 }, output: FAILING_TESTS })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'fail')
+    assert.match(outcome.message, /1 PDK integration test failed: blocks_request_when_sla_score_is_below_block_threshold/)
+    assert.ok(outcome.details.log_excerpt.includes('FAILED'))
+    assert.equal(existsSync(registration()), false)
+  })
+
+  it('fails when the integration tests do not compile', async () => {
+    const { run } = fakeRun({
+      cargo: { code: 101 },
+      output: 'error[E0432]: unresolved import `pdk_test::missing`\n --> tests/requests.rs:1:5\n',
+    })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'fail')
+    assert.match(outcome.message, /did not compile/)
+  })
+
+  it('reports an error, not a fail, when Docker cannot start the test environment', async () => {
+    const { run } = fakeRun({
+      cargo: { code: 101 },
+      output: 'Error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock\ntest x ... FAILED\n',
+    })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /Docker or the Flex image could not start/)
+  })
+
+  it('reports an error when the registration step exits non-zero, and does not run cargo', async () => {
+    const { run, calls } = fakeRun({ docker: { code: 125 } })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /could not create the Flex registration \(docker exit 125\)/)
+    assert.equal(calls.some((c) => c.cmd === 'cargo'), false)
+  })
+
+  it('reports an error when the registration step times out', async () => {
+    const { run } = fakeRun({ docker: { code: null, timedOut: true } })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /within 5 minutes/)
+  })
+
+  it('reports an error when flexctl exits 0 but writes no registration', async () => {
+    const { run } = fakeRun({ writeRegistration: false })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /wrote no registration\.yaml/)
+  })
+
+  it('reports an error when the test run times out', async () => {
+    const { run } = fakeRun({ cargo: { code: null, timedOut: true } })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /within 20 minutes/)
+  })
+
+  it('never passes when cargo exits 0 but ran no tests', async () => {
+    const { run } = fakeRun({ output: 'running 0 tests\n\ntest result: ok. 0 passed\n' })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /ran no Docker integration tests/)
+  })
+
+  it('removes the registration even when the test run throws', async () => {
+    const run = async (cmd, args) => {
+      if (cmd === 'docker') {
+        const mount = args[args.indexOf('-v') + 1].split(':')[0]
+        writeFileSync(join(mount, 'registration.yaml'), 'name: fake-registration\n')
+        return { code: 0 }
+      }
+      throw new Error('spawn exploded')
+    }
+    await assert.rejects(check(run), /spawn exploded/)
+    assert.equal(existsSync(registration()), false)
+  })
+})
+
+describe('buildDockerPayload', () => {
+  it('builds one result for the Docker check, using the catalogue id, version and severity', () => {
+    const catalogue = loadCatalogue()
+    const payload = buildDockerPayload({ status: 'pass', message: 'ok' }, catalogue)
+    assert.deepEqual(DOCKER_CHECK_IDS, ['tier1.docker-integration'])
+    assert.equal(payload.results.length, 1)
+    const def = catalogue.checks.find((c) => c.check_id === 'tier1.docker-integration')
+    assert.deepEqual(payload.results[0], {
+      check_id: 'tier1.docker-integration',
+      check_version: def.check_version,
+      status: 'pass',
+      severity: def.severity,
+      message: 'ok',
+    })
+    assert.equal(payload.engine_version, catalogue.engine_version)
+  })
+
+  it('carries details only when the outcome has them', () => {
+    const catalogue = loadCatalogue()
+    const payload = buildDockerPayload({ status: 'fail', message: 'x', details: { log_excerpt: 'y' } }, catalogue)
+    assert.deepEqual(payload.results[0].details, { log_excerpt: 'y' })
+  })
+})

@@ -29,8 +29,8 @@ export const NO_UNIT_TESTS_MESSAGE =
   'PDK integration tests (Docker) are not run by this check (#1379).'
 
 const HAS_TEST_RE = /#\[(?:[A-Za-z_]\w*::)*test\b/
-const PDK_TEST_RE = /\bpdk[_-]test\b/
-const COMPILE_ERROR_RE = /^error(\[\w+\])?: |could not compile/m
+export const PDK_TEST_RE = /\bpdk[_-]test\b/
+export const COMPILE_ERROR_RE = /^error(\[\w+\])?: |could not compile/m
 const UNIT_BUILDER_RE = /\bUnitTestBuilder\b/
 /** The construction site, used to point the locations at the builder call rather than an import. */
 const UNIT_BUILDER_CALL_RE = /\bUnitTestBuilder\s*::/
