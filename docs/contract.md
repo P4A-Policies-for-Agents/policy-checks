@@ -157,9 +157,10 @@ organization up, so this works without credentials).
 The full log is written to the `build-log` artifact and kept for 7 days. The excerpt is the last
 200 lines, cut to the last 4000 characters.
 
-**Crate checks (#1376, #1377).** After `tier1.build` passes, the runner runs six crate checks on the
-same checkout, before it is removed: `tier1.fmt`, `tier1.clippy`, `tier1.deny-licenses`,
-`tier1.deny-advisories`, `tier1.unit-tests` and `tier1.local-mode`. They run only when the build
+**Crate checks (#1376, #1377, #1378).** After `tier1.build` passes, the runner runs eight crate checks on the
+same checkout, before it is removed: `tier1.min-runtime-version`, `tier1.config-drift`, `tier1.fmt`,
+`tier1.clippy`, `tier1.deny-licenses`, `tier1.deny-advisories`, `tier1.unit-tests` and
+`tier1.local-mode`. The two drift checks run first, so nothing but the build can have changed the tree. They run only when the build
 passed; otherwise they are `skipped` with "Not run, because tier1.build did not pass." The unified
 policy is checked at its root; the split model is checked at the implementation root (the crate that
 holds `Cargo.toml`). Each check writes its own log next to the build log (`tier1-<check>.log`), runs
@@ -168,6 +169,36 @@ with the same allowlisted environment as the build, and needs no secrets. A cras
 
 Tool versions are pinned in `.github/workflows/check.yml`: the Rust toolchain (which carries `rustfmt`
 and `clippy`) and `cargo-deny`.
+
+**`tier1.min-runtime-version` (#1378).** Compares the runtime version the build wrote with the one the
+Makefile declares. The build writes `minRuntimeVersion` to
+`<target>/wasm32-wasip1/release/<crate>/implementation/metadata.yaml`, taken from the
+`--min-runtime-version` flag of `cargo anypoint build-policy` (the tool default is 1.6.1 when the flag is
+missing). The declared value is that flag, with `$(VAR)` resolved from the Makefile, or the
+`MIN_FLEX_VERSION` variable when no flag can be read. The check does not read `Cargo.toml` or `gcl.yaml`,
+because neither declares a runtime version.
+
+| Status | When |
+| --- | --- |
+| `pass` | The built and declared versions are equal. |
+| `fail` | They differ. The message names both. When only `MIN_FLEX_VERSION` is set, it says the variable is not passed to `build-policy`. |
+| `warn` | The Makefile declares no runtime version, so the build used the tool default. The message names that version. |
+| `skipped` | A declared value exists but cannot be read without running make (for example `$(shell ...)`). |
+| `error` | No built `metadata.yaml` was found, it has no version, or the Makefile cannot be read. Never `fail`. |
+
+**`tier1.config-drift` (#1378).** After the build, runs `git diff` on the generated config file only, to
+see whether `make build` rewrote it. `make build` runs `config-gen`, so a `config.rs` that was edited by
+hand, or left stale after `gcl.yaml` changed, differs from the committed file. The path is the
+`--output` of the Makefile's `config-gen` line, or `src/generated/config.rs`. Build preparation edits
+other files (`Cargo.toml`, the Makefile), so the rest of the tree is not compared. The check never
+writes to the checkout.
+
+| Status | When |
+| --- | --- |
+| `pass` | The file is unchanged by the build. |
+| `fail` | The build changed the file. The message gives the hunk count and the first changed lines; `details.log_excerpt` carries the diff and `details.locations` one entry per hunk. |
+| `skipped` | The file is not committed, so there is nothing to compare. |
+| `error` | `git` failed or timed out, or the Makefile points outside the checkout. Never `fail`. |
 
 **`tier1.fmt` (#1376).** Runs `cargo fmt --check`. Generated code under `src/generated/` is not
 checked.

@@ -42,17 +42,23 @@ export function stripBuildPolicyOrgArg(makefile) {
   return lines.join('\n')
 }
 
-/** Parent dir of the `cargo anypoint config-gen` output, or null (#637). */
-export function parseConfigGenOutputDir(makefile) {
+/** The `--output` path of the `cargo anypoint config-gen` line, without a leading `./`, or null. */
+export function parseConfigGenOutput(makefile) {
   for (const line of makefile.split('\n')) {
     if (!/\bcargo\s+anypoint\s+config-gen\b/.test(line)) continue
     const m = line.match(/\s(?:-o|--output)(?:=|\s+)("[^"]+"|\S+)/)
     if (!m) continue
-    const out = m[1].replace(/^"|"$/g, '').replace(/^\.\//, '')
-    const dir = out.includes('/') ? out.slice(0, out.lastIndexOf('/')) : ''
-    return dir === '' || dir === '.' ? null : dir
+    return m[1].replace(/^"|"$/g, '').replace(/^\.\//, '')
   }
   return null
+}
+
+/** Parent dir of the `cargo anypoint config-gen` output, or null (#637). */
+export function parseConfigGenOutputDir(makefile) {
+  const out = parseConfigGenOutput(makefile)
+  if (out === null) return null
+  const dir = out.includes('/') ? out.slice(0, out.lastIndexOf('/')) : ''
+  return dir === '' || dir === '.' ? null : dir
 }
 
 /** `mod.rs` contents declaring every generated `.rs` file, or null (#640). */
