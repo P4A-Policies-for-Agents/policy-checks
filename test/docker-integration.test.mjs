@@ -206,11 +206,14 @@ describe('runDockerIntegrationCheck', () => {
 })
 
 describe('buildDockerPayload', () => {
-  it('builds one result for the Docker check, using the catalogue id, version and severity', () => {
+  it('builds one result per Docker check, using the catalogue id, version and severity', () => {
     const catalogue = loadCatalogue()
-    const payload = buildDockerPayload({ status: 'pass', message: 'ok' }, catalogue)
-    assert.deepEqual(DOCKER_CHECK_IDS, ['tier1.docker-integration'])
-    assert.equal(payload.results.length, 1)
+    const payload = buildDockerPayload(
+      { 'tier1.docker-integration': { status: 'pass', message: 'ok' }, 'tier2.flex-simulation': { status: 'fail', message: 'no' } },
+      catalogue,
+    )
+    assert.deepEqual(DOCKER_CHECK_IDS, ['tier1.docker-integration', 'tier2.flex-simulation'])
+    assert.equal(payload.results.length, 2)
     const def = catalogue.checks.find((c) => c.check_id === 'tier1.docker-integration')
     assert.deepEqual(payload.results[0], {
       check_id: 'tier1.docker-integration',
@@ -219,12 +222,23 @@ describe('buildDockerPayload', () => {
       severity: def.severity,
       message: 'ok',
     })
+    assert.equal(payload.results[1].check_id, 'tier2.flex-simulation')
+    assert.equal(payload.results[1].status, 'fail')
     assert.equal(payload.engine_version, catalogue.engine_version)
   })
 
   it('carries details only when the outcome has them', () => {
     const catalogue = loadCatalogue()
-    const payload = buildDockerPayload({ status: 'fail', message: 'x', details: { log_excerpt: 'y' } }, catalogue)
+    const payload = buildDockerPayload(
+      { 'tier1.docker-integration': { status: 'fail', message: 'x', details: { log_excerpt: 'y' } } },
+      catalogue,
+    )
     assert.deepEqual(payload.results[0].details, { log_excerpt: 'y' })
+    assert.equal('details' in payload.results[1], false)
+  })
+
+  it('reports a check with no outcome as an error, never a pass or a skip', () => {
+    const payload = buildDockerPayload({}, loadCatalogue())
+    assert.deepEqual(payload.results.map((r) => r.status), ['error', 'error'])
   })
 })

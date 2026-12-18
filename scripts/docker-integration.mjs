@@ -145,18 +145,25 @@ export async function runDockerIntegrationCheck({ crateDir, env, logDir, run = r
   }
 }
 
-/** The payload for this job alone: one result, with the catalogue's id, version and severity. */
-export function buildDockerPayload(outcome, catalogue) {
+/**
+ * The payload for the Docker job alone: one result per Docker check, with the catalogue's id,
+ * version and severity. `outcomes` maps check_id to { status, message, details? }. A check with
+ * no outcome is an error, never a pass or a skip.
+ */
+export function buildDockerPayload(outcomes, catalogue) {
   const checks = catalogue.checks.filter((c) => DOCKER_CHECK_IDS.includes(c.check_id))
   return {
     engine_version: catalogue.engine_version,
-    results: checks.map((c) => ({
-      check_id: c.check_id,
-      check_version: c.check_version,
-      status: outcome.status,
-      severity: c.severity,
-      message: outcome.message,
-      ...(outcome.details ? { details: outcome.details } : {}),
-    })),
+    results: checks.map((c) => {
+      const outcome = outcomes?.[c.check_id] ?? { status: 'error', message: `${c.check_id} did not run in the Docker job.` }
+      return {
+        check_id: c.check_id,
+        check_version: c.check_version,
+        status: outcome.status,
+        severity: c.severity,
+        message: outcome.message,
+        ...(outcome.details ? { details: outcome.details } : {}),
+      }
+    }),
   }
 }

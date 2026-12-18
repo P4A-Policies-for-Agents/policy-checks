@@ -349,7 +349,7 @@ describe('check issues (#1358)', () => {
 
   it('the Docker results are folded in before issues and report read the results (#1379)', () => {
     assert.match(job('docker-integration'), /needs: \[validate-request, tools\]/)
-    assert.match(job('docker-integration'), /timeout-minutes: 60/)
+    assert.match(job('docker-integration'), /timeout-minutes: 75/)
     assert.match(job('docker-integration'), /contents: read/)
     const dockerJob = job('docker-integration').replace(/^\s*#.*$/gm, '')
     assert.doesNotMatch(dockerJob, /id-token|secrets\.|issues: write/)

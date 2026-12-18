@@ -17,7 +17,9 @@ name: policy-checks
 #                     restores the tool cache and never saves one, so submitter
 #                     code cannot poison a later run. This is the job that runs
 #                     the submitter's code, so it can never mint a token.
-#   docker-integration  runs the policy's pdk-test tests against a Flex container (#1379).
+#   docker-integration  runs the policy's pdk-test tests against a Flex container (#1379),
+#                     then a short simulated request sequence against the policy in
+#                     Flex local mode (#1380).
 #                     The same trust as build: contents: read, no id-token, no secrets.
 #                     It makes its own disconnected Flex registration from a pinned
 #                     image, and it only restores the tool cache. It uploads its result
@@ -314,8 +316,9 @@ jobs:
     if: ${{ always() && needs.validate-request.result == 'success' && needs.tools.result != 'cancelled' }}
     runs-on: ubuntu-latest
     # Worst case: a cold tool install (about 20), the build (12), the registration
-    # (5) and the Docker tests (20), each bounded by its own timeout.
-    timeout-minutes: 60
+    # (5) and the Docker tests (20), then the simulation's own registration (5),
+    # its listener wait (2) and its requests (about 1), each bounded by its own timeout.
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
