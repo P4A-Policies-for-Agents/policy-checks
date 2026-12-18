@@ -27,6 +27,13 @@ export function loadCatalogue() {
  */
 export const runnerChecks = (catalogue) => catalogue.checks.filter((c) => c.tier >= 1)
 
+/**
+ * Checks that run in their own job (docker-integration, #1379), so the build job
+ * writes them as skipped and the merge (scripts/merge-results.mjs) replaces them.
+ */
+export const DOCKER_CHECK_IDS = Object.freeze(['tier1.docker-integration'])
+const RUNS_ELSEWHERE = { status: 'skipped', message: 'Runs in the docker-integration job (#1379).' }
+
 const placeholder = (c) => ({
   status: 'skipped',
   message: `${c.check_id} is not implemented in this runner yet.`,
@@ -89,7 +96,8 @@ export async function runChecks(env = process.env) {
   )
   const notRun = { status: 'skipped', message: 'Not run, because tier1.build did not pass.' }
   const others = crateOutcomes ?? Object.fromEntries(CRATE_CHECK_IDS.map((id) => [id, notRun]))
-  return buildPayload({ 'tier1.build': build, ...others })
+  const elsewhere = Object.fromEntries(DOCKER_CHECK_IDS.map((id) => [id, RUNS_ELSEWHERE]))
+  return buildPayload({ 'tier1.build': build, ...others, ...elsewhere })
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

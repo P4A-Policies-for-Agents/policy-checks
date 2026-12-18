@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.5.0",
+  "engine_version": "0.6.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -27,6 +27,15 @@
       "default_action": "warn",
       "title": "Local mode is tested",
       "summary": "When unit tests use pdk-unit UnitTestBuilder, at least one test calls .local_mode(), so the policy is tested without a control-plane connection."
+    },
+    {
+      "check_id": "tier1.docker-integration",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Docker integration tests pass",
+      "summary": "The policy's pdk-test integration tests pass against a Flex Gateway container. The job makes its own disconnected Flex registration from a pinned image, so no secrets are used. A policy with no integration tests is skipped."
     },
     {
       "check_id": "tier1.fmt",

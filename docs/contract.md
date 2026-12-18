@@ -239,7 +239,7 @@ for every allow-list entry the dependency tree does not use.
 | both | `error` | cargo-deny produced no result: it needs `Cargo.lock` and, for advisories, the network to fetch the advisory database. A timeout (5 minutes each) or a spawn failure is also `error`. Never `fail`. |
 
 **`tier1.unit-tests` (#1377).** Runs `cargo test` for the crate. Docker integration tests (files under
-`tests/` that use `pdk_test`) are excluded; they are out of scope until #1379.
+`tests/` that use `pdk_test`) are excluded; they run in the Docker integration job (`tier1.docker-integration`, below).
 
 | Status | When |
 | --- | --- |
@@ -253,6 +253,25 @@ for every allow-list entry the dependency tree does not use.
 exercise the policy without a control plane. `fail` lists the `UnitTestBuilder` call sites in
 `details.locations`. A crate that does not use `UnitTestBuilder` is `skipped`. Comments are ignored by the
 scan.
+
+**`tier1.docker-integration` (#1379).** Runs the policy's pdk-test integration tests (top-level `tests/*.rs`
+files that use `pdk_test`) against a Flex Gateway container. It runs in its own job, after the same
+no-secrets build as `tier1.build`, and its job has `contents: read` only, no `id-token` and no secrets. The
+job makes the Flex registration itself, with `flexctl registration create --mode disconnected` from a
+digest-pinned `mulesoft/flex-gateway` 1.13.0 image. That writes `tests/config/registration.yaml`, which is
+gitignored and removed when the check ends. The Flex version the tests run against comes from the policy's
+own FlexConfig, not from this image. The job runs submitter code with access to the Docker daemon on an
+ephemeral runner, and it has no secrets. The job's logs are kept for 7 days when the result is not a pass.
+
+| Status | When |
+| --- | --- |
+| `pass` | `cargo test` ran the integration tests and all passed. The message gives the count. |
+| `fail` | An integration test failed (named in the message, up to 20), or the tests do not compile. `details.log_excerpt` carries the end of the log. |
+| `skipped` | No top-level `tests/*.rs` file uses `pdk_test`, or `tier1.build` did not pass. |
+| `error` | Docker, the registration or the image could not complete (including a pull failure or no daemon), `cargo test` ran no tests, or the run timed out (registration 5 minutes, tests 20 minutes). Never `fail`. |
+
+The Docker job's result is folded into the build job's results before the issues and report jobs run
+(`scripts/merge-results.mjs`). A missing Docker result is an `error`, never a skip or a pass.
 
 **Other checks.** Every other runner check is written as `skipped`. P4A stores those results and never
 acts on them. Results are advisory: the P4A worker build stays authoritative for a submission.
