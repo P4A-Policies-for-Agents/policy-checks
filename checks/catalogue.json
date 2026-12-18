@@ -1,5 +1,5 @@
 {
-  "engine_version": "0.4.0",
+  "engine_version": "0.5.0",
   "checks": [
     {
       "check_id": "tier1.build",
@@ -63,6 +63,24 @@
       "default_action": "warn",
       "title": "No known vulnerable dependencies",
       "summary": "cargo-deny finds no RustSec vulnerability or unsound advisory in the dependency tree. Unmaintained or yanked crates are a warning."
+    },
+    {
+      "check_id": "tier1.min-runtime-version",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "Built runtime version matches the Makefile",
+      "summary": "The minRuntimeVersion that make build wrote into the built policy matches the version the Makefile declares (MIN_FLEX_VERSION or --min-runtime-version). A Makefile that declares nothing is a warning. Whether the version suits the policy stays with the reviewer."
+    },
+    {
+      "check_id": "tier1.config-drift",
+      "tier": 1,
+      "check_version": "1.0.0",
+      "severity": "warning",
+      "default_action": "warn",
+      "title": "config.rs matches the generated code",
+      "summary": "The committed src/generated/config.rs is what make build generates from gcl.yaml. A hand-edited or stale config.rs fails, with the first changed lines in the message. A config.rs that is not committed is skipped."
     },
     {
       "check_id": "tier0.pdk-import",
