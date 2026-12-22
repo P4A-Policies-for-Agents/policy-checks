@@ -76,11 +76,11 @@
     {
       "check_id": "tier1.deny-advisories",
       "tier": 1,
-      "check_version": "1.0.0",
+      "check_version": "1.1.0",
       "severity": "warning",
       "default_action": "warn",
       "title": "No known vulnerable dependencies",
-      "summary": "cargo-deny finds no RustSec vulnerability or unsound advisory in the dependency tree. Unmaintained or yanked crates are a warning."
+      "summary": "cargo-deny finds no RustSec vulnerability or unsound advisory in the dependency tree. Unmaintained or yanked crates are a warning. An advisory that reaches the policy only through a PDK crate and has no fix in any PDK release can be listed in checks/deny.toml after review."
     },
     {
       "check_id": "tier1.min-runtime-version",

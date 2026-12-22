@@ -233,10 +233,21 @@ for every allow-list entry the dependency tree does not use.
 | --- | --- | --- |
 | `tier1.deny-licenses` | `pass` | Every other dependency licence is on the allow-list. |
 | `tier1.deny-licenses` | `fail` | A dependency has a licence that is not allowed, or no licence. The message names the crates (up to 20). |
-| `tier1.deny-advisories` | `pass` | No RustSec advisory applies to the dependency tree. |
+| `tier1.deny-advisories` | `pass` | No RustSec advisory applies to the dependency tree, apart from reviewed ignores (below). |
 | `tier1.deny-advisories` | `fail` | A vulnerability or unsound advisory applies. The message names the crates and advisory ids. |
 | `tier1.deny-advisories` | `warn` | Only unmaintained or yanked crates. cargo-deny reports an unmaintained crate as an error, so this is mapped by advisory type, not by severity. |
 | both | `error` | cargo-deny produced no result: it needs `Cargo.lock` and, for advisories, the network to fetch the advisory database. A timeout (5 minutes each) or a spawn failure is also `error`. Never `fail`. |
+
+**Reviewed advisory ignores (#1539).** `[advisories] ignore` in `checks/deny.toml` is empty by default. An
+entry is added only when an advisory reaches the policy solely through a PDK crate (`pdk`, `pdk-*`) and no
+PDK release fixes it, so the author has nothing to change. Each entry is `{ id, reason }` and the reason
+names the PDK crate on the path, for example `pdk-jwt-lib`. The list is re-reviewed on every PDK release
+and an entry is removed once a release fixes it. An advisory that is not listed keeps failing, including
+one in the policy's own dependencies. cargo-deny does not report a listed advisory, so it no longer fails
+the check. Its notes about the list itself (an entry that matched nothing in this tree, or an unknown id)
+are not findings and never turn a `pass` into a `warn`. `scripts/deny-config.mjs` enforces the entry
+shape in `npm run validate` and `npm test`. Changing the list changes the check's behaviour, so it bumps
+`check_version`.
 
 **`tier1.unit-tests` (#1377).** Runs `cargo test` for the crate. Docker integration tests (files under
 `tests/` that use `pdk_test`) are excluded; they run in the Docker integration job (`tier1.docker-integration`, below).

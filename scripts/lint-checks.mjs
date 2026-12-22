@@ -34,6 +34,12 @@ const GENERATED_RE = /(^|\/)src\/generated\//
 /** The PDK family ships under MuleSoft's own licence file, so the licence allow-list does not apply to it. */
 const PDK_CRATE_RE = /^pdk(-|$)/
 
+/**
+ * cargo-deny diagnostics about the `[advisories] ignore` list itself, not about a dependency:
+ * an entry that matched no crate in this tree, or an id the advisory database does not know.
+ */
+const IGNORE_LIST_CODES = new Set(['advisory-not-detected', 'unknown-advisory'])
+
 const pass = (message) => ({ status: 'pass', message })
 const errored = (message) => ({ status: 'error', message: clipMessage(message) })
 const plural = (n, word) => (n === 1 ? `1 ${word}` : `${n} ${word.endsWith('y') ? `${word.slice(0, -1)}ies` : `${word}s`}`)
@@ -207,8 +213,13 @@ export function advisoryOutcome({ code, timedOut, spawnError }, output) {
   const failed = toolFailure('cargo deny check advisories', timedOut, spawnError, 5)
   if (failed) return failed
 
-  const { ran, diagnostics } = parseDenyOutput(output)
+  const { ran, diagnostics: reported } = parseDenyOutput(output)
   if (!ran) return errored(`cargo deny check advisories did not complete (exit ${code}).`)
+
+  // checks/deny.toml lists reviewed ignores. For a policy whose tree does not contain a listed
+  // advisory, cargo-deny warns that the entry matched nothing. That is a note about our config,
+  // not about the policy, so it must not turn a clean policy into a warn.
+  const diagnostics = reported.filter((d) => !IGNORE_LIST_CODES.has(d.code))
 
   const describe = (d) => {
     const crate = crateNames(d).join(', ') || 'unknown crate'

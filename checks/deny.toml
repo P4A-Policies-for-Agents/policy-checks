@@ -9,6 +9,13 @@
 #
 # Advisories: RustSec vulnerability and unsound advisories are errors.
 # Unmaintained and yanked crates are warnings.
+#
+# Reviewed ignores (#1539): `ignore` lists an advisory only when it reaches a policy solely
+# through a PDK crate (pdk, pdk-*) and no PDK release fixes it, so the author has nothing to
+# change. Each entry is { id, reason }, and the reason names the PDK crate on the path.
+# Re-review the list on every PDK release and remove an entry once a release fixes it.
+# An advisory that is not listed keeps failing, including one in a policy's own dependencies.
+# scripts/deny-config.mjs enforces the entry shape (npm run validate, npm test).
 
 [licenses]
 allow = [
@@ -29,4 +36,6 @@ allow = [
 [advisories]
 unmaintained = "all"
 yanked = "warn"
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9.10 comes only through pdk-jwt-lib 1.11.0, which pins rsa ^0.9.10; PDK 1.11.0 is the latest release, so no PDK release fixes it" },
+]
