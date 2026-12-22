@@ -139,6 +139,11 @@ describe('parseCargoTest', () => {
     assert.deepEqual(parseCargoTest(FAILING), { ran: 2, failed: ['a::two'] })
     assert.deepEqual(parseCargoTest('running 1 test\n\nrunning 0 tests\n'), { ran: 1, failed: [] })
   })
+
+  test('names failures from the failures list when --nocapture splits the FAILED line', () => {
+    const out = 'running 2 tests\ntest a ... log line\nFAILED\ntest b ... \nFAILED\n\nfailures:\n\nfailures:\n    a\n    b\n\ntest result: FAILED.\n'
+    assert.deepEqual(parseCargoTest(out), { ran: 2, failed: ['a', 'b'] })
+  })
 })
 
 describe('runUnitTestCheck', () => {
