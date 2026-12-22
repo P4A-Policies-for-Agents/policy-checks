@@ -86,10 +86,17 @@ export function planUnitTests(crateDir, sources) {
   return { unit, runnable: args.length > 0, args }
 }
 
-/** Counts and failing test names from `cargo test` output. */
+/**
+ * Counts and failing test names from `cargo test` output. Names come from the `test X ... FAILED`
+ * lines and from the `failures:` list cargo prints at the end of each test binary. With
+ * `--nocapture` a test's output lands between "test X ..." and "FAILED", so the first form misses
+ * it, and the list is the one that always names it.
+ */
 export function parseCargoTest(output) {
   const ran = [...output.matchAll(/^running (\d+) tests?$/gm)].reduce((n, m) => n + Number(m[1]), 0)
-  const failed = [...new Set([...output.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].map((m) => m[1]))]
+  const fromLines = [...output.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].map((m) => m[1])
+  const fromLists = [...output.matchAll(/^failures:\r?\n((?: {4}\S+\r?\n)+)/gm)].flatMap((m) => m[1].trim().split(/\s+/))
+  const failed = [...new Set([...fromLines, ...fromLists])]
   return { ran, failed }
 }
 

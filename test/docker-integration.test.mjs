@@ -23,6 +23,31 @@ test allows_request_with_a_warning_when_sla_score_is_below_warn_threshold ... ok
 test result: ok. 3 passed; 0 failed
 `
 
+// Shape of real `make test-ci` output with --nocapture: a test's own output sits between
+// "test X ..." and "FAILED", so the `test X ... FAILED` line never forms.
+const NOCAPTURE_FAILURES = `running 2 tests
+test gate_one ... [2026-12-22T20:06:49Z INFO  pdk_test::composite] Framework starting
+thread 'gate_one' panicked at tests/cache_gate.rs:444:5:
+assertion \`left == right\` failed
+  left: "bypass-error"
+ right: "miss"
+FAILED
+test gate_two ... 
+thread 'gate_two' panicked at tests/cache_gate.rs:462:5:
+FAILED
+
+failures:
+
+failures:
+    gate_one
+    gate_two
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.81s
+
+error: test failed, to rerun pass \`--test cache_gate\`
+make: *** [Makefile:79: test-ci] Error 101
+`
+
 const FAILING_TESTS = `running 2 tests
 test allows_request_when_sla_score_is_healthy ... ok
 test blocks_request_when_sla_score_is_below_block_threshold ... FAILED
@@ -211,6 +236,21 @@ describe('runDockerIntegrationCheck', () => {
       output: 'error[E0432]: unresolved import `pdk_test::missing`\n --> tests/requests.rs:1:5\n',
     })
     const outcome = await check(run)
+    assert.equal(outcome.status, 'fail')
+    assert.match(outcome.message, /did not compile/)
+  })
+
+  it('names the failed tests from the failures list, and does not call them a compile error', async () => {
+    const { run } = fakeRun({ cargo: { code: 2 }, output: NOCAPTURE_FAILURES })
+    const outcome = await check(run, undefined, async () => true)
+    assert.equal(outcome.status, 'fail')
+    assert.match(outcome.message, /2 PDK integration tests failed: gate_one, gate_two/)
+    assert.doesNotMatch(outcome.message, /compile/)
+  })
+
+  it('fails as a compile error only when no test ran', async () => {
+    const { run } = fakeRun({ cargo: { code: 2 }, output: 'error: test failed, to rerun pass `--test x`\n' })
+    const outcome = await check(run, undefined, async () => true)
     assert.equal(outcome.status, 'fail')
     assert.match(outcome.message, /did not compile/)
   })

@@ -233,7 +233,9 @@ export async function runDockerIntegrationCheck({
         details,
       }
     }
-    if (COMPILE_ERROR_RE.test(output)) {
+    // cargo builds every test binary before running any, so a compile error means no test ran.
+    // `error: test failed, to rerun pass ...` also matches the regex, and does not mean a compile error.
+    if (ran === 0 && COMPILE_ERROR_RE.test(output)) {
       return { status: 'fail', message: clipMessage(`The PDK integration tests did not compile (${label} exit ${r.code}).`), details }
     }
     return errored(`${label} did not complete the PDK integration tests (exit ${r.code}).`)
