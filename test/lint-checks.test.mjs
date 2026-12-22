@@ -215,6 +215,20 @@ describe('tier1.deny-advisories', () => {
     assert.equal(advisoryOutcome({ code: 1 }, jsonl(unmaintained, vulnerable, summary('advisories'))).status, 'fail')
   })
 
+  // checks/deny.toml lists reviewed ignores (#1539). cargo-deny does not report an ignored advisory,
+  // so only the notes about the list itself reach the runner, and they are not findings.
+  test('a listed ignore that matched nothing in this tree stays pass', () => {
+    const unused = diag('advisory-not-detected', 'warning', 'none', { message: 'advisory was not encountered' })
+    const unknown = diag('unknown-advisory', 'warning', 'none', { message: 'advisory not found in any advisory database' })
+    assert.equal(advisoryOutcome({ code: 0 }, jsonl(unused, unknown, summary('advisories'))).status, 'pass')
+  })
+
+  test('the ignore-list notes do not hide a real finding next to them', () => {
+    const unused = diag('advisory-not-detected', 'warning', 'none')
+    assert.equal(advisoryOutcome({ code: 1 }, jsonl(unused, vulnerable, summary('advisories'))).status, 'fail')
+    assert.equal(advisoryOutcome({ code: 1 }, jsonl(unused, unmaintained, summary('advisories'))).status, 'warn')
+  })
+
   test('no findings is pass; no summary (database unreachable) is error', () => {
     assert.equal(advisoryOutcome({ code: 0 }, jsonl(summary('advisories'))).status, 'pass')
     assert.equal(advisoryOutcome({ code: 1 }, 'error: failed to fetch advisory database\n').status, 'error')
