@@ -21,7 +21,7 @@
 //   error    Docker, the registration step, the image or the run could not
 //            complete, or the timeout fired. Never fail.
 
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { clipMessage, logExcerpt, runLogged } from './build-check.mjs'
 import { COMPILE_ERROR_RE, PDK_TEST_RE, parseCargoTest, readRustSources } from './crate-checks.mjs'
@@ -92,6 +92,10 @@ export async function runDockerIntegrationCheck({ crateDir, env, logDir, run = r
   const configDir = join(crateDir, 'tests', 'config')
   const registration = join(configDir, 'registration.yaml')
   mkdirSync(configDir, { recursive: true })
+  // The Flex image runs flexctl as uid 65532, which is not the runner user that owns
+  // this directory. mkdirSync leaves an existing directory's mode alone, so set it
+  // explicitly or flexctl cannot create registration.yaml in the bind mount.
+  chmodSync(configDir, 0o777)
   try {
     const flex = await run('docker', registrationArgs(configDir, image), {
       cwd: crateDir,

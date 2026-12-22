@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -105,6 +105,25 @@ describe('runDockerIntegrationCheck', () => {
 
   const check = (run) => runDockerIntegrationCheck({ crateDir, env: {}, logDir, run })
   const registration = () => join(crateDir, 'tests', 'config', 'registration.yaml')
+
+  it('makes the registration directory writable for the container user before flexctl runs', async () => {
+    // Pre-create the directory with a restrictive mode, as a checkout or earlier run might.
+    mkdirSync(join(crateDir, 'tests', 'config'), { recursive: true, mode: 0o755 })
+    let modeAtDocker
+    const run = async (cmd, args, opts) => {
+      if (cmd === 'docker') {
+        const mount = args[args.indexOf('-v') + 1].split(':')[0]
+        modeAtDocker = statSync(mount).mode & 0o777
+        writeFileSync(join(mount, 'registration.yaml'), 'name: fake-registration\n')
+        return { code: 0 }
+      }
+      writeFileSync(opts.logPath, PASSING_TESTS)
+      return { code: 0 }
+    }
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'pass')
+    assert.equal(modeAtDocker, 0o777)
+  })
 
   it('skips without running anything when no top-level test uses pdk_test', async () => {
     rmSync(join(crateDir, 'tests', 'requests.rs'))
