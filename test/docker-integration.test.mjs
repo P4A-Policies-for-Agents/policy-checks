@@ -8,6 +8,7 @@ import {
   FLEX_REGISTRATION_IMAGE,
   buildDockerPayload,
   integrationTargets,
+  readPolicyRefName,
   registrationArgs,
   runDockerIntegrationCheck,
 } from '../scripts/docker-integration.mjs'
@@ -103,7 +104,9 @@ describe('runDockerIntegrationCheck', () => {
     return { run, calls }
   }
 
-  const check = (run) => runDockerIntegrationCheck({ crateDir, env: {}, logDir, run })
+  const FAKE_REF = 'ai-semantic-cache-policy-test-v1-0-impl'
+  const check = (run, getPolicyRefName = () => FAKE_REF) =>
+    runDockerIntegrationCheck({ crateDir, env: {}, logDir, run, getPolicyRefName })
   const registration = () => join(crateDir, 'tests', 'config', 'registration.yaml')
 
   it('makes the registration directory writable for the container user before flexctl runs', async () => {
@@ -123,6 +126,25 @@ describe('runDockerIntegrationCheck', () => {
     const outcome = await check(run)
     assert.equal(outcome.status, 'pass')
     assert.equal(modeAtDocker, 0o777)
+  })
+
+  it('passes the policy implementation name to cargo test as POLICY_REF_NAME', async () => {
+    const { run, calls } = fakeRun()
+    await check(run, () => 'policy-under-test-v1-0-impl')
+    const cargo = calls.find((c) => c.cmd === 'cargo')
+    assert.equal(cargo.opts.env.POLICY_REF_NAME, 'policy-under-test-v1-0-impl')
+  })
+
+  it('reports an error and runs nothing when the policy implementation name cannot be read', async () => {
+    const { run, calls } = fakeRun()
+    const outcome = await check(run, () => null)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /policy implementation name/)
+    assert.equal(calls.length, 0)
+  })
+
+  it('reads no name from a crate directory that does not exist', () => {
+    assert.equal(readPolicyRefName(join(root, 'missing-crate'), process.env), null)
   })
 
   it('skips without running anything when no top-level test uses pdk_test', async () => {

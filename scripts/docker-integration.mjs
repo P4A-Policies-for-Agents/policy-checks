@@ -21,6 +21,7 @@
 //   error    Docker, the registration step, the image or the run could not
 //            complete, or the timeout fired. Never fail.
 
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { clipMessage, logExcerpt, runLogged } from './build-check.mjs'
@@ -57,6 +58,25 @@ export function integrationTargets(sources) {
     .map((f) => basename(f.path, '.rs'))
 }
 
+/**
+ * The policy implementation name, as `cargo anypoint get-policy-implementation-name` prints it in
+ * the crate directory. Null when the command fails or prints nothing.
+ */
+export function readPolicyRefName(crateDir, env) {
+  try {
+    const name = execFileSync('cargo', ['anypoint', 'get-policy-implementation-name'], {
+      cwd: crateDir,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 120_000,
+    }).trim()
+    return name || null
+  } catch {
+    return null
+  }
+}
+
 /** Arguments for `docker run` that write the disconnected registration into `outDir`. */
 export function registrationArgs(outDir, image = FLEX_REGISTRATION_IMAGE) {
   return [
@@ -81,12 +101,27 @@ export function registrationArgs(outDir, image = FLEX_REGISTRATION_IMAGE) {
  *
  * input: { crateDir, env, logDir }. Per-step logs go to logDir, which the job uploads when the result is not a pass.
  * deps:  { run } has the runLogged signature. Defaults to runLogged; tests pass a fake.
+ *        { getPolicyRefName } returns the policy implementation name, or null. Defaults to readPolicyRefName.
  */
-export async function runDockerIntegrationCheck({ crateDir, env, logDir, run = runLogged, image = FLEX_REGISTRATION_IMAGE }) {
+export async function runDockerIntegrationCheck({
+  crateDir,
+  env,
+  logDir,
+  run = runLogged,
+  image = FLEX_REGISTRATION_IMAGE,
+  getPolicyRefName = readPolicyRefName,
+}) {
   mkdirSync(logDir, { recursive: true })
   const targets = integrationTargets(readRustSources(crateDir))
   if (targets.length === 0) {
     return skipped('No PDK integration tests were found: no top-level test file in tests/ uses pdk_test.')
+  }
+
+  // The PDK test harness reads this with env!("POLICY_REF_NAME") at compile time. The variant
+  // Makefiles set it from the same command, so the runner does too.
+  const policyRefName = getPolicyRefName(crateDir, env)
+  if (!policyRefName) {
+    return errored('Could not read the policy implementation name (cargo anypoint get-policy-implementation-name), which the PDK tests need.')
   }
 
   const configDir = join(crateDir, 'tests', 'config')
@@ -113,7 +148,7 @@ export async function runDockerIntegrationCheck({ crateDir, env, logDir, run = r
     const testLog = join(logDir, 'tier1-docker-integration.log')
     const r = await run('cargo', ['test', ...targets.flatMap((t) => ['--test', t])], {
       cwd: crateDir,
-      env,
+      env: { ...env, POLICY_REF_NAME: policyRefName },
       logPath: testLog,
       timeoutMs: DOCKER_TEST_TIMEOUT_MS,
     })
