@@ -22,9 +22,9 @@
 //            complete, or the timeout fired. Never fail.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import { clipMessage, logExcerpt, runLogged } from './build-check.mjs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { clipMessage, defaultDeps, logExcerpt, runLogged } from './build-check.mjs'
 import { COMPILE_ERROR_RE, PDK_TEST_RE, parseCargoTest, readRustSources } from './crate-checks.mjs'
 import { DOCKER_CHECK_IDS } from './run-checks.mjs'
 
@@ -35,6 +35,8 @@ export const FLEX_REGISTRATION_IMAGE =
 export const REGISTRATION_TIMEOUT_MS = 5 * 60 * 1000
 export const DOCKER_TEST_TIMEOUT_MS = 20 * 60 * 1000
 export const MAX_NAMED_FAILURES = 20
+/** The Makefile target that stages policies_config and runs the tests without anypoint-cli-v4. */
+export const TEST_CI_TARGET = 'test-ci'
 
 /**
  * Output that means the Docker side failed, not the policy. Matched before the
@@ -42,7 +44,7 @@ export const MAX_NAMED_FAILURES = 20
  * reports as a failed test.
  */
 export const INFRA_RE =
-  /Cannot connect to the Docker daemon|Error response from daemon|pull access denied|manifest unknown|no space left on device/
+  /Cannot connect to the Docker daemon|Error response from daemon|Low level Docker problem|invalid mount config|pull access denied|manifest unknown|no space left on device/
 
 const code = (text) => text.replace(/\/\/.*$/gm, '')
 const errored = (message) => ({ status: 'error', message: clipMessage(message) })
@@ -77,6 +79,41 @@ export function readPolicyRefName(crateDir, env) {
   }
 }
 
+/** Whether the policy's Makefile has the given target. Never throws. */
+export function hasMakeTarget(crateDir, env, target) {
+  return defaultDeps().makeTargetExists({ policyDir: crateDir, env, target })
+}
+
+/** A business group id directory in the build output, for example 00000000-0000-0000-0000-000000000000. */
+const GROUP_DIR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const BUILD_OUTPUT = join('target', 'wasm32-wasip1', 'release')
+
+/**
+ * Copy the built <groupId>/<assetId>/<version> asset tree into the crate's policies_config.
+ * The gateway loads the policy from that tree. `make test-ci` copies only the three top-level
+ * files, and `anypoint-cli-v4 pdk install-policy`, which makes the full layout, does nothing in
+ * the runner, so without this the policy is never registered and every request returns 500.
+ * Looks for target/wasm32-wasip1/release in the crate directory and up to three parents (a
+ * Cargo workspace keeps it at the root). Returns the group directories copied. Never throws.
+ */
+export function stagePolicyGroupTree(crateDir) {
+  const dest = join(crateDir, 'policies_config')
+  let dir = crateDir
+  for (let i = 0; i < 4; i++, dir = dirname(dir)) {
+    const release = join(dir, BUILD_OUTPUT)
+    if (!existsSync(release)) continue
+    try {
+      const groups = readdirSync(release, { withFileTypes: true }).filter((e) => e.isDirectory() && GROUP_DIR_RE.test(e.name))
+      mkdirSync(dest, { recursive: true })
+      for (const g of groups) cpSync(join(release, g.name), join(dest, g.name), { recursive: true })
+      return groups.map((g) => g.name)
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
 /** Arguments for `docker run` that write the disconnected registration into `outDir`. */
 export function registrationArgs(outDir, image = FLEX_REGISTRATION_IMAGE) {
   return [
@@ -101,7 +138,13 @@ export function registrationArgs(outDir, image = FLEX_REGISTRATION_IMAGE) {
  *
  * input: { crateDir, env, logDir }. Per-step logs go to logDir, which the job uploads when the result is not a pass.
  * deps:  { run } has the runLogged signature. Defaults to runLogged; tests pass a fake.
+ *        { hasMakeTarget } tells whether the Makefile has a target. Defaults to hasMakeTarget.
  *        { getPolicyRefName } returns the policy implementation name, or null. Defaults to readPolicyRefName.
+ *        { stageGroupTree } copies the built asset tree into policies_config. Defaults to stagePolicyGroupTree.
+ *
+ * The tests run through `make test-ci` when the policy has it: it stages policies_config, sets
+ * POLICY_REF_NAME and runs cargo test, the same as the policy's own CI. Without it the check runs
+ * cargo test directly with POLICY_REF_NAME set.
  */
 export async function runDockerIntegrationCheck({
   crateDir,
@@ -109,19 +152,14 @@ export async function runDockerIntegrationCheck({
   logDir,
   run = runLogged,
   image = FLEX_REGISTRATION_IMAGE,
+  hasMakeTarget: makeTargetExists = hasMakeTarget,
   getPolicyRefName = readPolicyRefName,
+  stageGroupTree = stagePolicyGroupTree,
 }) {
   mkdirSync(logDir, { recursive: true })
   const targets = integrationTargets(readRustSources(crateDir))
   if (targets.length === 0) {
     return skipped('No PDK integration tests were found: no top-level test file in tests/ uses pdk_test.')
-  }
-
-  // The PDK test harness reads this with env!("POLICY_REF_NAME") at compile time. The variant
-  // Makefiles set it from the same command, so the runner does too.
-  const policyRefName = getPolicyRefName(crateDir, env)
-  if (!policyRefName) {
-    return errored('Could not read the policy implementation name (cargo anypoint get-policy-implementation-name), which the PDK tests need.')
   }
 
   const configDir = join(crateDir, 'tests', 'config')
@@ -145,21 +183,42 @@ export async function runDockerIntegrationCheck({
     }
     if (!existsSync(registration)) return errored('flexctl exited 0 but wrote no registration.yaml.')
 
+    // Before the tests, because both `make test-ci` and cargo test read policies_config at start.
+    // `make test-ci` adds its own files next to this tree and does not clear it.
+    stageGroupTree(crateDir)
+
     const testLog = join(logDir, 'tier1-docker-integration.log')
-    const r = await run('cargo', ['test', ...targets.flatMap((t) => ['--test', t])], {
+    const viaMake = await makeTargetExists(crateDir, env, TEST_CI_TARGET)
+    const label = viaMake ? `make ${TEST_CI_TARGET}` : 'cargo test'
+    let cmd = 'make'
+    let args = [TEST_CI_TARGET]
+    let testEnv = env
+    if (!viaMake) {
+      // The PDK test harness reads env!("POLICY_REF_NAME") at compile time. The Makefile sets it
+      // from this same command, so without a Makefile target the runner does too.
+      const policyRefName = getPolicyRefName(crateDir, env)
+      if (!policyRefName) {
+        return errored('Could not read the policy implementation name (cargo anypoint get-policy-implementation-name), which the PDK tests need.')
+      }
+      cmd = 'cargo'
+      args = ['test', ...targets.flatMap((t) => ['--test', t])]
+      testEnv = { ...env, POLICY_REF_NAME: policyRefName }
+    }
+    const r = await run(cmd, args, {
       cwd: crateDir,
-      env: { ...env, POLICY_REF_NAME: policyRefName },
+      env: testEnv,
       logPath: testLog,
       timeoutMs: DOCKER_TEST_TIMEOUT_MS,
     })
-    if (r.timedOut) return errored('cargo test did not finish the Docker integration tests within 20 minutes.')
-    if (r.spawnError) return errored(`Could not run cargo test: ${r.spawnError}`)
+    if (r.timedOut) return errored(`${label} did not finish the Docker integration tests within 20 minutes.`)
+    if (r.spawnError) return errored(`Could not run ${label}: ${r.spawnError}`)
 
     const output = readFileSync(testLog, 'utf8')
     const { ran, failed } = parseCargoTest(output)
     if (r.code === 0) {
-      if (ran === 0) return errored('cargo test ran no Docker integration tests.')
-      return { status: 'pass', message: `${ran} PDK integration test${ran === 1 ? '' : 's'} passed against Flex.` }
+      if (ran === 0) return errored(`${label} ran no Docker integration tests.`)
+      const noun = viaMake ? 'test' : 'PDK integration test'
+      return { status: 'pass', message: `${ran} ${noun}${ran === 1 ? '' : 's'} passed against Flex.` }
     }
     if (INFRA_RE.test(output)) {
       return errored('Docker or the Flex image could not start the test environment. See the test log.')
@@ -175,9 +234,9 @@ export async function runDockerIntegrationCheck({
       }
     }
     if (COMPILE_ERROR_RE.test(output)) {
-      return { status: 'fail', message: clipMessage(`The PDK integration tests did not compile (cargo test exit ${r.code}).`), details }
+      return { status: 'fail', message: clipMessage(`The PDK integration tests did not compile (${label} exit ${r.code}).`), details }
     }
-    return errored(`cargo test did not complete the PDK integration tests (exit ${r.code}).`)
+    return errored(`${label} did not complete the PDK integration tests (exit ${r.code}).`)
   } finally {
     // The registration is a credential-shaped file: never leave it in the checkout.
     rmSync(registration, { force: true })

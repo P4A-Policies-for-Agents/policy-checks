@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -10,6 +10,7 @@ import {
   integrationTargets,
   readPolicyRefName,
   registrationArgs,
+  stagePolicyGroupTree,
   runDockerIntegrationCheck,
 } from '../scripts/docker-integration.mjs'
 import { loadCatalogue } from '../scripts/run-checks.mjs'
@@ -105,8 +106,8 @@ describe('runDockerIntegrationCheck', () => {
   }
 
   const FAKE_REF = 'ai-semantic-cache-policy-test-v1-0-impl'
-  const check = (run, getPolicyRefName = () => FAKE_REF) =>
-    runDockerIntegrationCheck({ crateDir, env: {}, logDir, run, getPolicyRefName })
+  const check = (run, getPolicyRefName = () => FAKE_REF, hasMakeTarget = async () => false) =>
+    runDockerIntegrationCheck({ crateDir, env: {}, logDir, run, getPolicyRefName, hasMakeTarget })
   const registration = () => join(crateDir, 'tests', 'config', 'registration.yaml')
 
   it('makes the registration directory writable for the container user before flexctl runs', async () => {
@@ -135,12 +136,40 @@ describe('runDockerIntegrationCheck', () => {
     assert.equal(cargo.opts.env.POLICY_REF_NAME, 'policy-under-test-v1-0-impl')
   })
 
-  it('reports an error and runs nothing when the policy implementation name cannot be read', async () => {
+  it('reports an error and runs no tests when the policy implementation name cannot be read', async () => {
     const { run, calls } = fakeRun()
     const outcome = await check(run, () => null)
     assert.equal(outcome.status, 'error')
     assert.match(outcome.message, /policy implementation name/)
-    assert.equal(calls.length, 0)
+    assert.equal(calls.some((c) => c.cmd === 'cargo' || c.cmd === 'make'), false)
+    assert.equal(existsSync(registration()), false)
+  })
+
+  it('runs make test-ci, not cargo test, when the Makefile has that target', async () => {
+    const { run, calls } = fakeRun()
+    const outcome = await check(run, () => null, async () => true)
+    assert.equal(outcome.status, 'pass')
+    const test = calls.find((c) => c.cmd !== 'docker')
+    assert.equal(test.cmd, 'make')
+    assert.deepEqual(test.args, ['test-ci'])
+    assert.equal(calls.some((c) => c.cmd === 'cargo'), false)
+    assert.match(outcome.message, /tests? passed against Flex/)
+  })
+
+  it('names the failed tests when make test-ci fails', async () => {
+    const { run } = fakeRun({ cargo: { code: 2 }, output: 'test cache_miss ... FAILED\n' })
+    const outcome = await check(run, () => FAKE_REF, async () => true)
+    assert.equal(outcome.status, 'fail')
+    assert.match(outcome.message, /1 PDK integration test failed: cache_miss/)
+  })
+
+  it('reports a Docker mount failure as an error, not a test failure', async () => {
+    const output =
+      'Error: Low level Docker problem: Docker responded with status code 400: invalid mount config for type "bind"\ntest x ... FAILED\n'
+    const { run } = fakeRun({ cargo: { code: 101 }, output })
+    const outcome = await check(run)
+    assert.equal(outcome.status, 'error')
+    assert.match(outcome.message, /Docker or the Flex image/)
   })
 
   it('reads no name from a crate directory that does not exist', () => {
@@ -243,6 +272,71 @@ describe('runDockerIntegrationCheck', () => {
     }
     await assert.rejects(check(run), /spawn exploded/)
     assert.equal(existsSync(registration()), false)
+  })
+
+  it('stages the built asset tree before the tests run', async () => {
+    const events = []
+    const { run: inner } = fakeRun()
+    const run = async (cmd, args, opts) => {
+      events.push(cmd)
+      return inner(cmd, args, opts)
+    }
+    const result = await runDockerIntegrationCheck({
+      crateDir,
+      env: {},
+      logDir,
+      run,
+      getPolicyRefName: () => FAKE_REF,
+      hasMakeTarget: async () => true,
+      stageGroupTree: () => events.push('stage'),
+    })
+    assert.equal(result.status, 'pass')
+    assert.deepEqual(events, ['docker', 'stage', 'make'])
+  })
+})
+
+describe('stagePolicyGroupTree', () => {
+  const GROUP = '00000000-0000-0000-0000-000000000000'
+  let root
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'stage-tree-'))
+  })
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  function buildOutput(base) {
+    const release = join(base, 'target', 'wasm32-wasip1', 'release')
+    const asset = join(release, GROUP, 'my-asset', '1.0.0')
+    mkdirSync(asset, { recursive: true })
+    writeFileSync(join(asset, 'gcl.yaml'), 'kind: Definition\n')
+    mkdirSync(join(release, 'deps'), { recursive: true })
+    writeFileSync(join(release, 'deps', 'junk'), 'x')
+    return release
+  }
+
+  it('copies the group tree from a workspace root above the crate, and only group directories', () => {
+    buildOutput(root)
+    const crateDir = join(root, 'variant', 'implementation')
+    mkdirSync(crateDir, { recursive: true })
+    assert.deepEqual(stagePolicyGroupTree(crateDir), [GROUP])
+    const copied = join(crateDir, 'policies_config', GROUP, 'my-asset', '1.0.0', 'gcl.yaml')
+    assert.equal(readFileSync(copied, 'utf8'), 'kind: Definition\n')
+    assert.equal(existsSync(join(crateDir, 'policies_config', 'deps')), false)
+  })
+
+  it('keeps files already in policies_config, as make test-ci stages its own beside the tree', () => {
+    buildOutput(root)
+    mkdirSync(join(root, 'policies_config'), { recursive: true })
+    writeFileSync(join(root, 'policies_config', 'exchange.json'), '{}')
+    stagePolicyGroupTree(root)
+    assert.equal(existsSync(join(root, 'policies_config', 'exchange.json')), true)
+    assert.equal(existsSync(join(root, 'policies_config', GROUP)), true)
+  })
+
+  it('returns nothing and writes nothing when there is no build output', () => {
+    assert.deepEqual(stagePolicyGroupTree(root), [])
+    assert.equal(existsSync(join(root, 'policies_config')), false)
   })
 })
 
