@@ -13,7 +13,7 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "ajv": "^8.17.1",
+    "ajv": "^8.21.0",
     "ajv-formats": "^3.0.1",
     "smol-toml": "^1.9.1"
   },
